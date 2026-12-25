@@ -52,7 +52,26 @@ def task_c1_find_signalfd_priority_diff() -> dict[str, int | bool]:
     Return:
         {"fd_ok": bool, "ptr_ok": bool, "count": int}
     """
-    raise NotImplementedError("TODO: solve priority difference and return dict with fd_ok, ptr_ok, count")
+    # raise NotImplementedError("TODO: solve priority difference and return dict with fd_ok, ptr_ok, count")
+    fd_ok = Bool("fd_ok")
+    ptr_ok = Bool("ptr_ok")
+    count = BitVec("count", 64)
+
+    solver = Solver()
+    solver.add(
+        linux_signalfd_write(fd_ok, ptr_ok, count)
+        != target_signalfd_write(fd_ok, ptr_ok, count)
+    )
+
+    result = solver.check()
+    assert result == sat
+
+    model = solver.model()
+    return {
+        "fd_ok": is_true(model.eval(fd_ok)),
+        "ptr_ok": is_true(model.eval(ptr_ok)),
+        "count": model.eval(count).as_long(),
+    }
 
 
 def task_c2_fix_and_prove_signalfd(
@@ -70,7 +89,13 @@ def task_c2_fix_and_prove_signalfd(
     fixed_expr = If(
         Not(fd_ok),
         BitVecVal(-EBADF, 64),
-        If(And(Not(ptr_ok), UGT(count, 0)), BitVecVal(-EFAULT, 64), BitVecVal(-EINVAL, 64)),
+        # If(And(Not(ptr_ok), UGT(count, 0)), BitVecVal(-EFAULT, 64), BitVecVal(-EINVAL, 64)),
+        BitVecVal(-EINVAL, 64),
     )
-    del fixed_expr
-    raise NotImplementedError("TODO: fix fixed_expr to match Linux and return (fixed_expr, str(result))")
+    # del fixed_expr
+    # raise NotImplementedError("TODO: fix fixed_expr to match Linux and return (fixed_expr, str(result))")
+    solver = Solver()
+    solver.add(fixed_expr != linux_signalfd_write(fd_ok, ptr_ok, count))
+    result = solver.check()
+
+    return fixed_expr, str(result)

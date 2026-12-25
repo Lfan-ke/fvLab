@@ -28,4 +28,14 @@ def buggy_check(count: BitVecRef) -> BitVecRef:
 
 def task_b_catch_middle_hole() -> int:
     """B: Find a 64-bit count where ref_check(count) != buggy_check(count)."""
-    raise NotImplementedError("TODO: ask Z3 for count where ref_check != buggy_check and return int")
+    # raise NotImplementedError("TODO: ask Z3 for count where ref_check != buggy_check and return int")
+    count = BitVec("count", 64)
+
+    solver = Solver()
+    solver.add(ref_check(count) != buggy_check(count))
+
+    result = solver.check()
+    assert result == sat, f"expected sat, got {result}"
+
+    model = solver.model()
+    return model.eval(count).as_long()

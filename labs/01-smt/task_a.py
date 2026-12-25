@@ -28,7 +28,36 @@ def task_a1_find_overflow() -> dict[str, int]:
     Return:
         {"offset": int, "length": int, "buf_size": int}
     """
-    raise NotImplementedError("TODO: construct 64-bit BitVec overflow query in Z3")
+    offset = BitVec("offset", 64)
+    length = BitVec("length", 64)
+    buf_size = BitVec("buf_size", 64)
+
+    solver = Solver()
+
+    # ULE(offset, buf_size) and ULE(length, buf_size)
+    solver.add(ULE(offset, buf_size))
+    solver.add(ULE(length, buf_size))
+
+    # naive check ULE(offset + length, buf_size) evaluates to True
+    solver.add(ULE(offset + length, buf_size))
+
+    # true 65-bit sum ZeroExt(1, offset) + ZeroExt(1, length) > ZeroExt(1, buf_size)
+    solver.add(
+        UGT(
+            ZeroExt(1, offset) + ZeroExt(1, length),
+            ZeroExt(1, buf_size),
+        )
+    )
+
+    assert solver.check() == sat
+
+    model = solver.model()
+
+    return {
+        "offset": model[offset].as_long(),
+        "length": model[length].as_long(),
+        "buf_size": model[buf_size].as_long(),
+    }
 
 
 def task_a2_prove_safe_check(
@@ -43,6 +72,18 @@ def task_a2_prove_safe_check(
     2. Use `Solver()` to ask whether `safe_expr != ULE(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))`.
     3. Return `(safe_expr, str(solver.check()))`, where the verdict must be `"unsat"`.
     """
-    raise NotImplementedError(
-        "TODO: build safe_expr, prove equivalence with 65-bit sum, return (safe_expr, str(result))"
+    # raise NotImplementedError(
+    #     "TODO: build safe_expr, prove equivalence with 65-bit sum, return (safe_expr, str(result))"
+    # )
+    safe_expr = And(
+        ULE(offset, buf_size),
+        ULE(length, buf_size - offset),
     )
+
+    ref_expr = ULE(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))
+
+    solver = Solver()
+    solver.add(safe_expr != ref_expr)
+    result = solver.check()
+
+    return safe_expr, str(result)
