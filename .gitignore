@@ -1,0 +1,14 @@
+.*
+!.gitignore
+!.gitattributes
+*.lock
+.venv/
+__pycache__/
+*.py[cod]
+target/
+_build/
+_*
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+DESIGN.md
