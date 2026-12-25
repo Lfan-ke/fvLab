@@ -71,7 +71,12 @@ def example_0_prove_unsat() -> str:
     return str(result)  # 返回字符串 "unsat"
 
 
-# --- Tasks (edit only the 7 functions below) ---
+# --- Tasks (严格 1 题 1 函数，只需补充下面 5 个函数) ---
+# A1: task_a1_find_overflow
+# A2: task_a2_prove_safe_check
+# B : task_b_catch_middle_hole
+# C1: task_c1_find_signalfd_priority_diff
+# C2: task_c2_fix_and_prove_signalfd
 
 
 def task_a1_find_overflow() -> dict[str, int]:
@@ -89,22 +94,19 @@ def task_a1_find_overflow() -> dict[str, int]:
     raise NotImplementedError("TODO: construct 64-bit BitVec overflow query in Z3")
 
 
-def safe_bounds_check(
+def task_a2_prove_safe_check(
     offset: BitVecRef,
     length: BitVecRef,
     buf_size: BitVecRef,
-) -> BoolRef:
-    """Overflow-free 64-bit unsigned check for mathematical offset + length <= buf_size."""
-    raise NotImplementedError("TODO: write overflow-free unsigned bounds check using ULE")
+) -> tuple[BoolRef, str]:
+    """Write an overflow-free 64-bit unsigned bounds check AND prove it equivalent to 65-bit math.
 
-
-def task_a2_prove_safe_check() -> str:
-    """Prove safe_bounds_check matches the 65-bit mathematical condition for all inputs.
-
-    Ask Z3 whether safe_bounds_check(o, l, s) != ULE(ZeroExt(1, o) + ZeroExt(1, l), ZeroExt(1, s)).
-    Return str(solver.check()), which must be "unsat".
+    Steps inside this single function:
+    1. Construct `safe_expr: BoolRef` using `(offset, length, buf_size)` with no wrapping addition.
+    2. Use `Solver()` to ask whether `safe_expr != ULE(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))`.
+    3. Return `(safe_expr, str(solver.check()))`, where the verdict must be `"unsat"`.
     """
-    raise NotImplementedError("TODO: prove equivalence with 65-bit sum and return str(solver.check())")
+    raise NotImplementedError("TODO: build safe_expr, prove equivalence with 65-bit sum, return (safe_expr, str(result))")
 
 
 def ref_check(count: BitVecRef) -> BitVecRef:
@@ -154,25 +156,25 @@ def task_c1_find_signalfd_priority_diff() -> dict[str, int | bool]:
     raise NotImplementedError("TODO: solve priority difference and return dict with fd_ok, ptr_ok, count")
 
 
-def fixed_signalfd_write(
+def task_c2_fix_and_prove_signalfd(
     fd_ok: BoolRef,
     ptr_ok: BoolRef,
     count: BitVecRef,
-) -> BitVecRef:
-    """TODO: fix this function so its observable errno priority matches Linux."""
-    return If(
+) -> tuple[BitVecRef, str]:
+    """Fix the signalfd errno-priority expression AND prove equivalence to Linux in one function.
+
+    Steps inside this single function:
+    1. Fix `fixed_expr` below so its observable errno priority matches `linux_signalfd_write`.
+    2. Use `Solver()` to check `fixed_expr != linux_signalfd_write(fd_ok, ptr_ok, count)`.
+    3. Return `(fixed_expr, str(solver.check()))`, where the verdict must be `"unsat"`.
+    """
+    fixed_expr = If(
         Not(fd_ok),
         BitVecVal(-EBADF, 64),
         If(And(Not(ptr_ok), UGT(count, 0)), BitVecVal(-EFAULT, 64), BitVecVal(-EINVAL, 64)),
     )
-
-
-def task_c2_prove_fixed_signalfd_equiv() -> str:
-    """Prove fixed_signalfd_write == linux_signalfd_write for all (fd_ok, ptr_ok, count).
-
-    Return str(solver.check()), which must be "unsat".
-    """
-    raise NotImplementedError("TODO: prove fixed_signalfd_write matches Linux and return str(solver.check())")
+    del fixed_expr
+    raise NotImplementedError("TODO: fix fixed_expr to match Linux and return (fixed_expr, str(result))")
 
 
 if __name__ == "__main__":

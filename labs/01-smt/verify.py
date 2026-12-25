@@ -6,7 +6,7 @@ import sys
 import time
 from typing import Callable
 
-from z3 import BitVec, Bool, Solver, ULE, ZeroExt, unsat
+from z3 import BitVec, BitVecRef, Bool, BoolRef, Solver, ULE, ZeroExt, unsat
 
 import tasks
 
@@ -38,14 +38,18 @@ def _check_a2() -> str:
     offset = BitVec("v_offset", 64)
     length = BitVec("v_length", 64)
     buf_size = BitVec("v_buf_size", 64)
-    candidate = tasks.safe_bounds_check(offset, length, buf_size)
+    out = tasks.task_a2_prove_safe_check(offset, length, buf_size)
+    if not isinstance(out, tuple) or len(out) != 2:
+        return "FAIL: expected tuple (safe_expr: BoolRef, verdict: str)"
+    candidate, verdict = out
+    if not isinstance(candidate, BoolRef):
+        return f"FAIL: expected BoolRef as first tuple item, got {type(candidate).__name__}"
     math_spec = ULE(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))
     solver = Solver()
     solver.add(candidate != math_spec)
     if solver.check() != unsat:
         model = solver.model()
-        return f"FAIL: safe_bounds_check differs from 65-bit spec on {model}"
-    verdict = tasks.task_a2_prove_safe_check()
+        return f"FAIL: safe_expr differs from 65-bit spec on {model}"
     if verdict != "unsat":
         return f"FAIL: expected 'unsat', got {verdict!r}"
     return "PASS: proven equivalent to 65-bit math spec across all 2^192 triples (unsat)"
@@ -89,21 +93,23 @@ def _check_c1() -> str:
 
 
 def _check_c2() -> str:
-    verdict = tasks.task_c2_prove_fixed_signalfd_equiv()
     fd_ok = Bool("v2_fd_ok")
     ptr_ok = Bool("v2_ptr_ok")
     cnt = BitVec("v2_count", 64)
+    out = tasks.task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, cnt)
+    if not isinstance(out, tuple) or len(out) != 2:
+        return "FAIL: expected tuple (fixed_expr: BitVecRef, verdict: str)"
+    candidate, verdict = out
+    if not isinstance(candidate, BitVecRef):
+        return f"FAIL: expected BitVecRef as first tuple item, got {type(candidate).__name__}"
     solver = Solver()
-    solver.add(
-        tasks.linux_signalfd_write(fd_ok, ptr_ok, cnt)
-        != tasks.fixed_signalfd_write(fd_ok, ptr_ok, cnt)
-    )
+    solver.add(tasks.linux_signalfd_write(fd_ok, ptr_ok, cnt) != candidate)
     if solver.check() != unsat:
         model = solver.model()
-        return f"FAIL: fixed_signalfd_write still differs from Linux on {model}"
+        return f"FAIL: fixed_expr still differs from Linux on {model}"
     if verdict != "unsat":
         return f"FAIL: expected 'unsat', got {verdict!r}"
-    return "PASS: fixed_signalfd_write proven equivalent to Linux across all inputs (unsat)"
+    return "PASS: fixed_expr proven equivalent to Linux across all inputs (unsat)"
 
 
 def main() -> int:

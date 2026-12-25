@@ -39,12 +39,10 @@ LABS: list[dict[str, Any]] = [
         ],
         "targets": [
             ("A1", "labs/01-smt/tasks.py", "task_a1_find_overflow"),
-            ("A2", "labs/01-smt/tasks.py", "safe_bounds_check"),
             ("A2", "labs/01-smt/tasks.py", "task_a2_prove_safe_check"),
             ("B", "labs/01-smt/tasks.py", "task_b_catch_middle_hole"),
             ("C1", "labs/01-smt/tasks.py", "task_c1_find_signalfd_priority_diff"),
-            ("C2", "labs/01-smt/tasks.py", "fixed_signalfd_write"),
-            ("C2", "labs/01-smt/tasks.py", "task_c2_prove_fixed_signalfd_equiv"),
+            ("C2", "labs/01-smt/tasks.py", "task_c2_fix_and_prove_signalfd"),
         ],
     },
     {
@@ -182,11 +180,11 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "a2": (
             "Rewrite `offset + length <= buf_size` without performing any addition "
-            "that can wrap modulo 2^64.",
-            "First check `ULE(length, buf_size)` so subtraction cannot underflow, "
-            "then combine with `ULE(offset, buf_size - length)` using `And(...)`. "
-            "In `task_a2_prove_safe_check()`, negate equivalence with the 65-bit "
-            "`ULE(ZeroExt(1, o) + ZeroExt(1, l), ZeroExt(1, s))` and return `str(s.check())`.",
+            "that can wrap modulo 2^64, then prove it matches the 65-bit math spec.",
+            "Inside `task_a2_prove_safe_check(offset, length, buf_size)`, set "
+            "`safe_expr = And(ULE(length, buf_size), ULE(offset, buf_size - length))`, "
+            "add `safe_expr != ULE(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))` "
+            "to `Solver()`, and return `(safe_expr, str(solver.check()))`.",
         ),
         "b": (
             "Ask Z3 for a single 64-bit `BitVec('count', 64)` where `ref_check(c)` "
@@ -203,11 +201,11 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "for booleans and `m[count].as_long()` for `count`.",
         ),
         "c2": (
-            "Compare `fixed_signalfd_write` against `linux_signalfd_write`: on a "
-            "non-writable signalfd, which check must run before inspecting `ptr_ok`?",
-            "Fix `fixed_signalfd_write` to match Linux's fd-first `-EINVAL` behavior "
-            "(removing the premature `ptr_ok` branch), then prove `fixed != linux` is "
-            "`unsat` for symbolic `(fd_ok, ptr_ok, count)`.",
+            "Inside `task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, count)`, fix "
+            "`fixed_expr` so a non-writable signalfd returns `-EINVAL` before checking `ptr_ok`.",
+            "Set `fixed_expr = If(Not(fd_ok), BitVecVal(-EBADF, 64), BitVecVal(-EINVAL, 64))`, "
+            "ask `Solver()` whether `fixed_expr != linux_signalfd_write(fd_ok, ptr_ok, count)` "
+            "is `unsat`, and return `(fixed_expr, str(solver.check()))`.",
         ),
         "mbt": (
             "Open `labs/01-smt/mbt/lib.mbt` and compare its `where { proof_require, proof_ensure }` "
