@@ -6,5 +6,5 @@ edition = "2024"
 [target.'cfg(not(miri))'.dependencies]
 bolero = { version = "0.13" }
 
-[dev-dependencies]
+[target.'cfg(not(miri))'.dev-dependencies]
 proptest = { version = "1.12" }

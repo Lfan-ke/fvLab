@@ -1,4 +1,4 @@
-"""任务甲（文件 task_a.py）：请依次补充下面 2 个函数 —— A1 task_a1_find_overflow、A2 task_a2_prove_safe_check。"""
+"""任务 A：内存拷贝整数回绕。本文件需完成：task_a1_find_overflow（A1）、task_a2_prove_safe_check（A2）。"""
 
 from __future__ import annotations
 

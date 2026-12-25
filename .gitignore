@@ -9,6 +9,7 @@ target/
 _build/
 proptest-regressions/
 _*
+!__init__.py
 CLAUDE.md
 AGENTS.md
 GEMINI.md

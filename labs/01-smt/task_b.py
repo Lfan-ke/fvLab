@@ -1,4 +1,4 @@
-"""任务乙（文件 task_b.py）：只需补充下面 1 个函数 —— B task_b_catch_middle_hole。"""
+"""任务 B：捕获内部暗桩。本文件需完成：task_b_catch_middle_hole（B）。"""
 
 from __future__ import annotations
 

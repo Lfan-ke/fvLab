@@ -1,5 +1,5 @@
-//! 任务甲（文件 src/task_a.rs）：请依次补充下面 2 个函数 —— A1 decode_frame、A2 prop_frame_roundtrip。
-//! 主题：Proptest 属性测试与 TLV 帧编解码往返校验。
+//! 任务 A：Proptest 属性测试与 TLV 帧编解码往返校验。
+//! 本文件需完成：decode_frame（A1）、prop_frame_roundtrip（A2）。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameErr {
@@ -35,6 +35,7 @@ pub fn decode_frame(raw: &[u8]) -> Result<(u8, Vec<u8>), FrameErr> {
 }
 
 #[cfg(all(test, not(miri)))]
+#[allow(unused_imports, unreachable_code)]
 mod tests {
     use super::*;
     use proptest::prelude::*;

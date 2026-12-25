@@ -1,0 +1,1296 @@
+Screen {
+    background: #13161c;
+    color: #d8dee9;
+    layout: vertical;
+    link-color: #7dcfff;
+    link-color-hover: #f0f4ff;
+    link-background-hover: #243049;
+}
+
+/* Eliminate accidental white reverse inversion & tint across all Buttons */
+Button {
+    background-tint: transparent;
+    text-style: none;
+}
+
+Button:focus {
+    background-tint: transparent;
+    text-style: bold underline;
+}
+
+/* Visible 1-cell custom scrollbars */
+VerticalScroll,
+ScrollableContainer,
+RichLog,
+ListView,
+MarkdownTable,
+MarkdownFence {
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 1;
+    scrollbar-background: #151921;
+    scrollbar-background-hover: #191e28;
+    scrollbar-background-active: #191e28;
+    scrollbar-color: #3e4b66;
+    scrollbar-color-hover: #7aa2f7;
+    scrollbar-color-active: #e5c07b;
+}
+
+/* Compact top bar: [<] [01 · SMT 位向量 (1fr, ellipsis)] [>] [设置] [🟥 4/5] */
+#compact-bar {
+    display: none;
+    height: 3;
+    width: 100%;
+    background: #171b23;
+    border-bottom: solid #242a37;
+    padding: 1 1 0 1;
+    align: left middle;
+}
+
+#compact-title {
+    width: 1fr;
+    min-width: 6;
+    height: 1;
+    padding: 0 1;
+    content-align: left middle;
+    text-style: bold;
+    color: #e5c07b;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#compact-bar Button {
+    min-width: 3;
+    height: 1;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: #222836;
+    color: #c7d0e0;
+}
+
+#compact-bar Button:hover {
+    background: #2d364a;
+    color: #f0f4ff;
+}
+
+#compact-bar Button:focus {
+    background: #36435c;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+#compact-bar #btn-settings {
+    min-width: 6;
+    margin: 0 0 0 1;
+}
+
+#compact-bar #btn-quick-check {
+    min-width: 8;
+    margin: 0 0 0 1;
+    text-style: bold;
+}
+
+/* Wide top bar inside #main-pane: symmetric [title] [设置] [状态块] */
+#wide-bar {
+    height: 3;
+    width: 100%;
+    padding: 1 3 0 3;
+    background: #171b23;
+    border-bottom: solid #242a37;
+    align: left middle;
+}
+
+#wide-title {
+    width: 1fr;
+    height: 1;
+    content-align: left middle;
+    text-style: bold;
+    color: #e5c07b;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#btn-wide-settings {
+    min-width: 6;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: #222836;
+    color: #c7d0e0;
+}
+
+#btn-wide-settings:hover {
+    background: #2d364a;
+    color: #f0f4ff;
+}
+
+#btn-wide-settings:focus {
+    background: #36435c;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+#state-pill {
+    min-width: 9;
+    height: 1;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+    text-style: bold;
+}
+
+/* 5-state + running colors for top-right status badges */
+#state-pill.state-locked,
+#compact-bar #btn-quick-check.state-locked {
+    color: #7c85a6;
+    background: #1b1f29;
+}
+
+#state-pill.state-todo,
+#compact-bar #btn-quick-check.state-todo {
+    color: #e5c07b;
+    background: #2a2418;
+}
+
+#state-pill.state-fail,
+#compact-bar #btn-quick-check.state-fail {
+    color: #f7768e;
+    background: #311c24;
+}
+
+#state-pill.state-passed,
+#compact-bar #btn-quick-check.state-passed {
+    color: #7aa2f7;
+    background: #1c273e;
+}
+
+#state-pill.state-archived,
+#compact-bar #btn-quick-check.state-archived {
+    color: #9ece6a;
+    background: #1c2c1f;
+}
+
+#state-pill.state-running,
+#compact-bar #btn-quick-check.state-running {
+    color: #7dcfff;
+    background: #1a2935;
+}
+
+#state-pill.state-todo:hover,
+#compact-bar #btn-quick-check.state-todo:hover {
+    background: #383020;
+}
+
+#state-pill.state-fail:hover,
+#compact-bar #btn-quick-check.state-fail:hover {
+    background: #422530;
+}
+
+#state-pill.state-passed:hover,
+#compact-bar #btn-quick-check.state-passed:hover {
+    background: #253453;
+}
+
+#state-pill.state-archived:hover,
+#compact-bar #btn-quick-check.state-archived:hover {
+    background: #253a29;
+}
+
+#state-pill.state-running:hover,
+#compact-bar #btn-quick-check.state-running:hover {
+    background: #223747;
+}
+
+#state-pill:focus,
+#compact-bar #btn-quick-check:focus {
+    text-style: bold underline;
+}
+
+#body {
+    layout: horizontal;
+    height: 1fr;
+    width: 100%;
+}
+
+/* Minimal bottom bar: Help + subtle core anchors on left, 10 squares on bottom-right */
+#bottom-bar {
+    height: 2;
+    width: 100%;
+    padding: 0 1;
+    background: #171b23;
+    border-top: solid #242a37;
+    align: left middle;
+}
+
+#bottom-bar #btn-help {
+    min-width: 8;
+    height: 1;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #848fa6;
+}
+
+#bottom-bar #btn-help:hover {
+    background: #222836;
+    color: #d8dee9;
+}
+
+#bottom-bar #btn-help:focus {
+    background: #2f384c;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+#bottom-hint {
+    width: auto;
+    height: 1;
+    color: #6e788d;
+}
+
+#bottom-spacer {
+    width: 1fr;
+    height: 1;
+}
+
+#stage-segments {
+    width: auto;
+    height: 1;
+    padding: 0;
+    content-align: right middle;
+    pointer: pointer;
+}
+
+/* Left stage navigation sidebar */
+#sidebar {
+    width: 27;
+    height: 100%;
+    background: #171b23;
+    border-right: solid #242a37;
+    padding: 1 1 0 1;
+}
+
+#sidebar-title {
+    height: 2;
+    padding: 0 1;
+    content-align: left middle;
+    text-style: bold;
+    color: #7aa2f7;
+    border-bottom: solid #242a37;
+    margin-bottom: 1;
+}
+
+#sidebar ListView {
+    height: 1fr;
+    background: transparent;
+}
+
+#sidebar ListView:focus {
+    background-tint: transparent;
+}
+
+#sidebar ListItem {
+    padding: 0 1;
+    height: 2;
+    color: #aeb7cc;
+    background: transparent;
+}
+
+#sidebar ListItem:hover,
+#sidebar ListItem.-hovered {
+    background: #1f2533;
+}
+
+#sidebar ListItem.-highlight,
+#sidebar ListView:focus > ListItem.-highlight {
+    background: #242c3d;
+    color: #e5c07b;
+    text-style: bold;
+}
+
+/* Main workspace pane & full-bleed single-ruled Tabs */
+#main-pane {
+    width: 1fr;
+    height: 100%;
+}
+
+TabbedContent {
+    height: 1fr;
+    width: 100%;
+}
+
+Tabs {
+    background: #171b23;
+    height: 2;
+    padding: 0;
+    border-bottom: none;
+}
+
+Tabs #tabs-list {
+    padding: 0 1;
+}
+
+Tab {
+    padding: 0 2;
+    height: 1;
+    color: #848fa6;
+}
+
+Tab:hover {
+    color: #d8dee9;
+}
+
+Tab.-active {
+    color: #8ab4f8;
+    background: transparent;
+    text-style: bold;
+}
+
+Tabs:focus .-active {
+    color: #ffffff;
+    background: #28334a;
+    text-style: bold underline;
+}
+
+Underline {
+    background: transparent;
+}
+
+Underline > .underline--bar {
+    color: #7aa2f7;
+    background: #242a37;
+}
+
+Tabs:focus Underline > .underline--bar {
+    color: #8ab4f8;
+    background: #2c3547;
+}
+
+TabPane {
+    padding: 0;
+    height: 1fr;
+}
+
+/* Clean action bars */
+.action-bar {
+    height: 3;
+    width: 100%;
+    padding: 1 3 0 3;
+    background: #161a22;
+    border-bottom: solid #242a37;
+}
+
+#example-files-group {
+    width: auto;
+    height: 1;
+    margin: 0 1 0 0;
+}
+
+#hint-task-bar {
+    height: 2;
+    padding: 1 3 0 3;
+    border-bottom: none;
+}
+
+#hint-level-bar {
+    height: 3;
+    padding: 1 3 0 3;
+}
+
+.action-bar Button {
+    min-width: 6;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: #222836;
+    color: #c7d0e0;
+}
+
+#hint-task-bar Button {
+    min-width: 5;
+}
+
+#hint-task-bar Button.state-todo {
+    color: #d9b878;
+}
+
+#hint-task-bar Button.state-fail {
+    background: #311c24;
+    color: #f7768e;
+    text-style: bold;
+}
+
+#hint-task-bar Button.state-passed {
+    background: #1b2436;
+    color: #7aa2f7;
+}
+
+#hint-task-bar Button.state-archived {
+    background: #1b281e;
+    color: #9ece6a;
+}
+
+.action-bar Button:hover {
+    background: #2d364a;
+    color: #f0f4ff;
+}
+
+.action-bar Button:focus {
+    background: #36435c;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.action-bar Button.-primary {
+    background: #3a569c;
+    color: #f0f4ff;
+    text-style: bold;
+}
+
+.action-bar Button.-primary:hover {
+    background: #4b6bb9;
+}
+
+.action-bar Button.-primary:focus {
+    background: #5376cb;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.action-bar Button.-success {
+    background: #2b5c49;
+    color: #e6f4ea;
+    text-style: bold;
+}
+
+.action-bar Button.-success:hover {
+    background: #37745d;
+}
+
+.action-bar Button.-success:focus {
+    background: #3f856b;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.action-bar Button.-warning {
+    background: #75581e;
+    color: #fff3cd;
+    text-style: bold;
+}
+
+.action-bar Button.-warning:hover {
+    background: #8c6a24;
+    color: #ffffff;
+}
+
+.action-bar Button.-warning:focus {
+    background: #9c7628;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.action-bar Button.state-running {
+    background: #3a2029;
+    color: #ff9db0;
+    text-style: bold;
+}
+
+.action-bar Button.state-running:hover {
+    background: #4d2935;
+    color: #ffd6de;
+}
+
+.action-bar Button.state-running:focus {
+    background: #59303e;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.subdoc-bar {
+    display: none;
+    height: 2;
+    width: 100%;
+    padding: 0 3;
+    background: #1e2432;
+    border-bottom: solid #242a37;
+    align: left middle;
+}
+
+.subdoc-bar.visible {
+    display: block;
+}
+
+.subdoc-bar Button {
+    height: 1;
+    min-width: 8;
+    padding: 0 1;
+    border: none;
+    background: #3a569c;
+    color: #f0f4ff;
+    text-style: bold;
+}
+
+.subdoc-bar Button:hover {
+    background: #4b6bb9;
+}
+
+.subdoc-bar Button:focus {
+    background: #5376cb;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.subdoc-bar Static {
+    width: 1fr;
+    height: 1;
+    padding: 0 1;
+    color: #939db3;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* Single-line non-wrapping JumpItem rows in Tab 2 (zero 6-item box-model clipping) */
+#jump-panel {
+    height: auto;
+    width: 100%;
+    padding: 1 3;
+    background: #151921;
+    border-bottom: solid #242a37;
+}
+
+#jump-buttons {
+    height: auto;
+    max-height: 6;
+    width: 100%;
+    overflow-y: auto;
+}
+
+.jump-btn {
+    width: 100%;
+    height: 1;
+    margin: 0;
+    padding: 0 1;
+    background: transparent;
+    color: #d9b878;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    content-align: left middle;
+    pointer: pointer;
+}
+
+.jump-btn.state-todo {
+    background: transparent;
+    color: #d9b878;
+}
+
+.jump-btn.state-fail {
+    background: #2b1921;
+    color: #f7768e;
+    text-style: bold;
+}
+
+.jump-btn.state-passed {
+    background: transparent;
+    color: #7aa2f7;
+}
+
+.jump-btn.state-archived {
+    background: transparent;
+    color: #9ece6a;
+}
+
+.jump-btn:hover {
+    background: #202838;
+    color: #f0f4ff;
+}
+
+.jump-btn:focus {
+    background: #2a3650;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+.jump-btn.state-fail:hover {
+    background: #3b202b;
+    color: #ffd6de;
+}
+
+.jump-btn.state-fail:focus {
+    background: #4a2735;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+/* Generous, breathable reading & code surfaces */
+.doc-scroll {
+    height: 1fr;
+    width: 100%;
+    padding: 1 3;
+    background: #13161c;
+    overflow-x: auto;
+    overflow-y: auto;
+}
+
+.code-scroll {
+    height: 1fr;
+    width: 100%;
+    padding: 1 1;
+    background: #161a22;
+    overflow-x: auto;
+    overflow-y: auto;
+}
+
+#example-code {
+    width: auto;
+    padding: 0 2;
+}
+
+/* Verification log & progress footer (1 border row + 1 bar row = height 2) */
+#check-log-host {
+    height: 1fr;
+    width: 100%;
+    background: #111419;
+}
+
+#check-log {
+    height: 1fr;
+    width: 100%;
+    padding: 1 3;
+    background: #111419;
+    color: #d8dee9;
+}
+
+#check-log:focus {
+    background-tint: transparent;
+}
+
+#check-progress-row {
+    height: 2;
+    width: 100%;
+    padding: 0 3;
+    background: #171b23;
+    border-top: solid #242a37;
+    align: left middle;
+}
+
+#check-progress-bar {
+    width: 1fr;
+    height: 1;
+    margin: 0 2 0 0;
+}
+
+#check-progress-bar Bar {
+    width: 1fr;
+}
+
+#check-progress-bar .bar--bar,
+#check-progress-bar .bar--indeterminate,
+#check-progress-bar .bar--complete {
+    color: #9ece6a;
+    background: #222836;
+}
+
+#check-progress-bar.state-todo .bar--bar {
+    color: #e5c07b;
+}
+
+#check-progress-bar.state-fail .bar--bar,
+#check-progress-bar.state-fail .bar--complete {
+    color: #f7768e;
+}
+
+#check-progress-bar.state-passed .bar--bar,
+#check-progress-bar.state-passed .bar--complete {
+    color: #7aa2f7;
+}
+
+#check-progress-bar.state-archived .bar--bar,
+#check-progress-bar.state-archived .bar--complete {
+    color: #9ece6a;
+}
+
+#check-progress-bar.state-running .bar--bar,
+#check-progress-bar.state-running .bar--indeterminate {
+    color: #7dcfff;
+}
+
+#check-score {
+    width: auto;
+    min-width: 6;
+    height: 1;
+    content-align: right middle;
+    color: #e5c07b;
+    text-style: bold;
+}
+
+/* Refined TokyoNight Markdown typography */
+Markdown {
+    margin: 0;
+    padding: 0 1 2 0;
+    background: transparent;
+    color: #d8dee9;
+}
+
+Markdown > MarkdownParagraph {
+    margin: 0 0 1 0;
+}
+
+Markdown MarkdownBlock > .code_inline {
+    background: #1d2330;
+    color: #89ddff;
+}
+
+MarkdownBulletList {
+    margin: 0 0 1 0;
+}
+
+MarkdownOrderedList {
+    margin: 0 0 1 0;
+}
+
+MarkdownH1 {
+    width: 1fr;
+    text-align: left;
+    content-align: left middle;
+    background: transparent;
+    color: #7aa2f7;
+    text-style: bold;
+    border-bottom: solid #262e3d;
+    padding: 0;
+    margin: 0 0 1 0;
+}
+
+MarkdownH2 {
+    width: 1fr;
+    text-align: left;
+    background: transparent;
+    color: #e5c07b;
+    text-style: bold;
+    margin: 1 0 1 0;
+    padding: 0;
+}
+
+MarkdownH3 {
+    width: 1fr;
+    text-align: left;
+    background: transparent;
+    color: #9ece6a;
+    text-style: bold;
+    margin: 1 0 0 0;
+    padding: 0;
+}
+
+#help-md MarkdownH2 {
+    margin: 0 0 1 0;
+}
+
+MarkdownBlockQuote {
+    background: #171b23;
+    border-left: outer #7aa2f7;
+    padding: 0 2;
+    margin: 1 0;
+}
+
+MarkdownBlockQuote > :last-child {
+    margin-bottom: 0;
+}
+
+MarkdownFence {
+    width: 100%;
+    overflow-x: auto;
+    background: #171b23;
+    margin: 0 0 1 0;
+    padding: 0;
+}
+
+MarkdownTable {
+    width: 100%;
+    height: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin: 0 0 1 0;
+}
+
+MarkdownTableContent {
+    width: auto;
+    min-width: 100%;
+    height: auto;
+    keyline: thin #2a3242;
+}
+
+MarkdownTableContent > .header {
+    color: #7aa2f7;
+    text-style: bold;
+    text-overflow: clip;
+    text-wrap: nowrap;
+    width: auto;
+}
+
+MarkdownTableContent > .cell {
+    text-overflow: clip;
+    text-wrap: nowrap;
+    width: auto;
+}
+
+/* Narrow sidebar layout (VS Code right sidebar < 100 cols) */
+Screen.narrow #sidebar {
+    display: none;
+}
+
+Screen.narrow #wide-bar {
+    display: none;
+}
+
+Screen.narrow #compact-bar {
+    display: block;
+}
+
+Screen.narrow Tabs {
+    height: 2;
+    padding: 0;
+}
+
+Screen.narrow Tabs #tabs-list {
+    padding: 0 1;
+}
+
+Screen.narrow Tab {
+    padding: 0;
+    margin: 0 1 0 0;
+}
+
+Screen.narrow .action-bar {
+    height: 3;
+    padding: 1 2 0 2;
+}
+
+Screen.narrow .action-bar Button {
+    min-width: 4;
+    padding: 0;
+}
+
+Screen.narrow #hint-task-bar {
+    height: 2;
+    padding: 1 2 0 2;
+    border-bottom: none;
+}
+
+Screen.narrow #hint-level-bar {
+    height: 3;
+    padding: 1 2 0 2;
+}
+
+Screen.narrow .subdoc-bar {
+    padding: 0 2;
+}
+
+Screen.narrow #jump-panel {
+    padding: 1 2;
+}
+
+Screen.narrow .doc-scroll {
+    padding: 1 2;
+}
+
+Screen.narrow MarkdownFence > Label {
+    padding: 1 1;
+}
+
+Screen.narrow #check-log {
+    padding: 1 2;
+}
+
+Screen.narrow #check-progress-row {
+    height: 2;
+    padding: 0 2;
+}
+
+/* Short bottom panel layout (VS Code bottom panel, height < 22 rows) */
+Screen.short #compact-bar {
+    height: 1;
+    padding: 0 1;
+    border-bottom: none;
+}
+
+Screen.short #wide-bar {
+    height: 1;
+    padding: 0 2;
+    border-bottom: none;
+}
+
+Screen.short #bottom-bar {
+    height: 1;
+    border-top: none;
+}
+
+Screen.short #sidebar-title {
+    height: 1;
+    margin: 0;
+    border-bottom: none;
+}
+
+Screen.short Tabs {
+    height: 1;
+}
+
+Screen.short .action-bar {
+    height: 1;
+    padding: 0 2;
+    border-bottom: none;
+}
+
+Screen.short #hint-task-bar,
+Screen.short #hint-level-bar {
+    height: 1;
+    padding: 0 2;
+    border-bottom: none;
+}
+
+Screen.short .subdoc-bar {
+    height: 1;
+    padding: 0 2;
+    border-bottom: none;
+}
+
+Screen.short #jump-panel {
+    padding: 0 2;
+}
+
+Screen.short #jump-buttons {
+    max-height: 3;
+}
+
+Screen.short .doc-scroll {
+    padding: 0 2;
+}
+
+Screen.short .code-scroll {
+    padding: 0 1;
+}
+
+Screen.short #check-log {
+    padding: 0 2;
+}
+
+Screen.short #check-progress-row {
+    height: 1;
+    padding: 0 2;
+    border-top: none;
+}
+
+/* Manual sidebar collapse in wide mode */
+Screen.sidebar-hidden #sidebar {
+    display: none;
+}
+
+Screen.sidebar-hidden #wide-bar {
+    display: none;
+}
+
+Screen.sidebar-hidden #compact-bar {
+    display: block;
+}
+
+/* Ultrawide / Windows F11 fullscreen layout (width >= 160 cols) */
+Screen.ultrawide #sidebar {
+    width: 31;
+    padding: 1 2 0 2;
+}
+
+Screen.ultrawide #wide-bar {
+    padding: 1 5 0 5;
+}
+
+Screen.ultrawide Tabs #tabs-list {
+    padding: 0 3;
+}
+
+Screen.ultrawide #bottom-bar {
+    padding: 0 2;
+}
+
+Screen.ultrawide .doc-scroll {
+    padding: 2 5;
+}
+
+Screen.ultrawide #jump-panel {
+    padding: 1 5;
+}
+
+Screen.ultrawide .action-bar {
+    padding: 1 5 0 5;
+}
+
+Screen.ultrawide #hint-task-bar,
+Screen.ultrawide #hint-level-bar {
+    padding: 1 5 0 5;
+}
+
+Screen.ultrawide .subdoc-bar {
+    padding: 0 5;
+}
+
+Screen.ultrawide #check-log {
+    padding: 1 5;
+}
+
+Screen.ultrawide #check-progress-row {
+    padding: 0 5;
+}
+
+Screen.ultrawide MarkdownH1,
+Screen.ultrawide MarkdownH2,
+Screen.ultrawide MarkdownH3,
+Screen.ultrawide MarkdownParagraph,
+Screen.ultrawide MarkdownBulletList,
+Screen.ultrawide MarkdownOrderedList,
+Screen.ultrawide MarkdownBlockQuote,
+Screen.ultrawide MarkdownFence {
+    max-width: 112;
+}
+
+/* Modal Dialogs (SettingsModal & HelpModal) */
+SettingsModal,
+HelpModal {
+    align: center middle;
+    background: rgba(9, 11, 16, 0.76);
+}
+
+#settings-card,
+#help-card {
+    width: 92%;
+    max-width: 58;
+    height: 88%;
+    max-height: 34;
+    layout: vertical;
+    background: #171b23;
+    border: solid #3a569c;
+    padding: 1 2;
+}
+
+#help-card {
+    max-width: 68;
+    max-height: 36;
+}
+
+#settings-title,
+#help-title {
+    height: 2;
+    color: #7aa2f7;
+    text-style: bold;
+    border-bottom: solid #242a37;
+    margin-bottom: 0;
+}
+
+#settings-body,
+#help-body {
+    height: 1fr;
+    padding-top: 1;
+    overflow-y: auto;
+}
+
+.setting-row {
+    height: 3;
+    width: 100%;
+    align: left middle;
+    margin-bottom: 0;
+}
+
+.setting-label {
+    width: 1fr;
+    height: 3;
+    content-align: left middle;
+    color: #d8dee9;
+}
+
+.setting-sub-label {
+    width: 100%;
+    color: #9aa4b8;
+}
+
+#settings-body Switch {
+    background: #13161c;
+    border: solid #242a37;
+}
+
+#settings-body Switch:focus {
+    border: solid #7aa2f7;
+}
+
+#settings-body Switch > .switch--slider {
+    color: #5c6578;
+    background: #13161c;
+}
+
+#settings-body Switch.-on > .switch--slider {
+    color: #7aa2f7;
+}
+
+#settings-num-grid {
+    layout: horizontal;
+    height: auto;
+    width: 100%;
+    margin: 0 0 1 0;
+}
+
+.setting-num-col {
+    width: 1fr;
+    height: auto;
+    margin: 0 1 0 0;
+}
+
+.setting-num-col.-last {
+    margin: 0;
+}
+
+.setting-field {
+    height: auto;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#settings-body Input {
+    background: #13161c;
+    border: solid #242a37;
+    color: #d8dee9;
+    height: 3;
+    padding: 0 1;
+}
+
+#settings-body Input:focus {
+    border: solid #7aa2f7;
+}
+
+#settings-body Select {
+    margin-top: 0;
+}
+
+#settings-body SelectCurrent {
+    background: #13161c;
+    border: solid #242a37;
+    color: #d8dee9;
+}
+
+#settings-body Select:focus > SelectCurrent {
+    border: solid #7aa2f7;
+}
+
+#settings-body SelectOverlay {
+    background: #13161c;
+    border: solid #3a569c;
+}
+
+#settings-reset-row {
+    height: auto;
+    width: 100%;
+    margin: 0 0 1 0;
+}
+
+#settings-reset-row Button {
+    min-width: 10;
+    height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: #311c24;
+    color: #f7768e;
+    text-style: bold;
+}
+
+#settings-reset-row Button:hover {
+    background: #482732;
+}
+
+#settings-reset-row Button:focus {
+    background: #59303e;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+#settings-footer,
+#help-footer {
+    height: 3;
+    width: 100%;
+    align: right middle;
+    border-top: solid #242a37;
+    padding-top: 1;
+}
+
+#settings-error {
+    width: 1fr;
+    height: 1;
+    content-align: left middle;
+    color: #f7768e;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#settings-footer Button,
+#help-footer Button {
+    min-width: 8;
+    height: 1;
+    margin: 0 0 0 1;
+    padding: 0 2;
+    border: none;
+    background: #222836;
+    color: #d8dee9;
+}
+
+#settings-footer Button.-primary,
+#help-footer Button.-primary {
+    background: #3a569c;
+    color: #f0f4ff;
+    text-style: bold;
+}
+
+#settings-footer Button:hover,
+#help-footer Button:hover {
+    background: #313b50;
+}
+
+#settings-footer Button:focus,
+#help-footer Button:focus {
+    background: #3b4968;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+#settings-footer Button.-primary:hover,
+#help-footer Button.-primary:hover {
+    background: #4b6bb9;
+}
+
+#settings-footer Button.-primary:focus,
+#help-footer Button.-primary:focus {
+    background: #5376cb;
+    color: #ffffff;
+    text-style: bold underline;
+}
+
+/* Compact modal chrome in short bottom-panel viewports (doubles visible form height) */
+Screen.short #settings-card,
+Screen.short #help-card {
+    height: 96%;
+    padding: 0 1;
+}
+
+Screen.short #settings-title,
+Screen.short #help-title {
+    height: 1;
+    border-bottom: none;
+}
+
+Screen.short #settings-body,
+Screen.short #help-body {
+    padding-top: 0;
+}
+
+Screen.short #settings-footer,
+Screen.short #help-footer {
+    height: 2;
+    padding-top: 0;
+}

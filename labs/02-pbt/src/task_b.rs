@@ -1,5 +1,5 @@
-//! 任务乙（文件 src/task_b.rs）：请依次补充下面 2 个函数 —— B1 align_range、B2 bolero_align_range_invariants。
-//! 主题：Bolero 统一 harness 与页对齐范围溢出防线。
+//! 任务 B：Bolero 统一测试入口与页对齐范围溢出检查。
+//! 本文件需完成：align_range（B1）、bolero_align_range_invariants（B2）。
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(miri), derive(bolero::TypeGenerator))]
@@ -24,6 +24,7 @@ pub fn align_range(addr: u64, len: u64, page_size: u64) -> Option<(u64, u64)> {
 }
 
 #[cfg(all(test, not(miri)))]
+#[allow(unused_imports, unreachable_code)]
 mod tests {
     use super::*;
 

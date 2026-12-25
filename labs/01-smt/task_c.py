@@ -1,4 +1,4 @@
-"""任务丙（文件 task_c.py）：请依次补充下面 2 个函数 —— C1 task_c1_find_signalfd_priority_diff、C2 task_c2_fix_and_prove_signalfd。"""
+"""任务 C：复现 signalfd 写错误优先序。本文件需完成：task_c1_find_signalfd_priority_diff（C1）、task_c2_fix_and_prove_signalfd（C2）。"""
 
 from __future__ import annotations
 

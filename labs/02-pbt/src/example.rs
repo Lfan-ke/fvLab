@@ -1,7 +1,7 @@
-//! 第二关只读参考示例（请勿修改本文件）。
-//! 运行方式：`cargo test example`
+//! 阶段 2 只读参考示例（请勿修改本文件）。
+//! 运行方式：在 `labs/02-pbt` 下执行 `cargo test example`
 
-/// 把两个 u8 打包成一个 u16（高 8 位存 hi，低 8 位存 lo）
+/// 把 2 个 u8 打包成 1 个 u16（高 8 位存 hi，低 8 位存 lo）
 pub fn pack_pair(hi: u8, lo: u8) -> u16 {
     ((hi as u16) << 8) | (lo as u16)
 }
@@ -13,12 +13,12 @@ pub fn unpack_pair(word: u16) -> (u8, u8) {
 
 /// 安全的未对齐读取示例：通过 read_unaligned 避免强转指针导致的对齐未定义行为
 pub fn read_u16_unaligned(bytes: &[u8], offset: usize) -> Option<u16> {
-    // 第一步：先用 checked_add 防 usize 溢出，再确认切片长度足够容纳 2 字节
+    // 步骤 1：先用 checked_add 防 usize 溢出，再确认切片长度足够容纳 2 字节
     let end = offset.checked_add(2)?;
     if end > bytes.len() {
         return None;
     }
-    // 第二步：即使 offset 是奇数，as_ptr().add(offset) 也是合法指针算术；
+    // 步骤 2：即使 offset 是奇数，as_ptr().add(offset) 也是合法指针算术；
     // 必须用 read_unaligned 而不是 *(ptr as *const u16)，否则会踩中 Miri 对齐 UB
     let val = unsafe { bytes.as_ptr().add(offset).cast::<u16>().read_unaligned() };
     Some(u16::from_le(val))

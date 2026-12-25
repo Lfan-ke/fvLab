@@ -1,30 +1,30 @@
-# 第一关课前导读
+# 阶段导读
 
-本册是动手编辑 [task_a.py](task_a.py)、[task_b.py](task_b.py)、[task_c.py](task_c.py) 前的零基础导读（可先运行 [example.py](example.py) 看带逐行注释的玩具示例）。它依次补齐 `Z3` 与 `MoonBit` 契约前端的历史沿革、当下生态位置、核心心智模型、基础语法接口、无剧透完整小例子以及新手高频踩坑点，读完即可平滑切入实战。
+本册是阶段 1 的入门导读，依次讲清 `Z3` 与 `MoonBit` 契约前端的由来、心智模型、常用接口、2 个基础示例与常见踩坑。先运行 [example.py](example.py) 看看输出，再按顺序完成 [task_a.py](task_a.py)、[task_b.py](task_b.py)、[task_c.py](task_c.py)。
 
 ## 历史沿革与当下生态
 
 ### 从布尔可满足到模理论求解
 
-现代自动化验证并不是凭空冒出来的，它踩在四次关键演进之上：
+现代自动化验证并不是凭空冒出来的，它踩在 4 次关键演进之上：
 
-- **布尔可满足性**：最早可追溯至二十世纪七十年代的 Cook-Levin 定理，证明了布尔可满足性问题是首个 NP 完全问题。此后 Davis-Putnam-Logemann-Loveland 算法（DPLL）奠定了回溯搜索骨架，九十年代末诞生的冲突驱动子句学习（CDCL）让求解器能处理百万级布尔变量。
+- **布尔可满足性**：最早可追溯至 20 世纪 70 年代的 Cook-Levin 定理，证明了布尔可满足性问题是首个 NP 完全问题。此后 Davis-Putnam-Logemann-Loveland 算法（DPLL）奠定了回溯搜索骨架，90 年代末诞生的冲突驱动子句学习（CDCL）让求解器能处理百万级布尔变量。
 - **模理论扩展**：系统代码里装的不只是布尔开关，还有定长机器字、加减乘除、内存数组与数据结构。单纯把 64 位乘法全部拆成比特门会严重失真且膨胀。SMT 把 CDCL 搜索内核与专用领域理论求解器（位向量、算术、数组、未解释函数）耦合在一起，这套通用架构称为 DPLL(T)。
 - **统一交换标准**：随着不同求解器百花齐放，学界与工业界共同确立了 SMT-LIB 2 标准语言，让上层验证工具可以像切换数据库驱动一样切换底层求解器。
-- **`Z3` 的诞生与现状**：2007 年微软研究院的 Leonardo de Moura 与 Nikolaj Bjørner 发布 `Z3`（[Z3Prover/z3](https://github.com/Z3Prover/z3)），最初作为研究与内部程序分析底座，2012 年以 MIT 许可全面开源。它凭极强的工程稳定性、丰富的理论支持与开箱即用的 Python 绑定成为事实上的默认底座；本仓 `labs/01-smt` 通过 `uv` 实际安装的是 `z3-solver 5.5.0.0`。
+- **`Z3` 的诞生与现状**：2007 年微软研究院的 Leonardo de Moura 与 Nikolaj Bjørner 发布 `Z3`（[Z3Prover/z3](https://github.com/Z3Prover/z3)），最初作为研究与内部程序分析底座，2012 年以 MIT 许可全面开源。它凭极强的工程稳定性、丰富的理论支持与开箱即用的 Python 绑定成为事实上的默认底座；本阶段在 `labs/01-smt` 下通过 `uv` 自动管理 `z3-solver` 依赖。
 
 ### 为什么主流系统验证工具都依赖求解器
 
-日常写程序时，你是在**求解器之上**还是**直接写公式**？今天主流验证生态大多呈现两层分工：
+日常写程序时，你是在**求解器之上**还是**直接写公式**？今天主流验证生态大多呈现 2 层分工：
 
-- **同台竞争的三大主流求解器**：`Z3` 综合能力最均衡、生态最广；`CVC5` 在字符串、代数数据类型与量化理论及证据证书方面表现突出；`Bitwuzla` 专攻定长位向量与浮点理论，在硬件与低层二进制验证中速度极快。
+- **同台竞争的 3 类主流求解器**：`Z3` 综合能力最均衡、生态最广；`CVC5` 在字符串、代数数据类型与量化理论及证据证书方面表现突出；`Bitwuzla` 专攻定长位向量与浮点理论，在硬件与低层二进制验证中速度极快。
 - **站在 SMT 肩膀上的上层工具**：[Kani](https://github.com/model-checking/kani) 与 `CBMC` 把 Rust/C 源码展开为位向量公式再交底层求解器；[Verus](https://github.com/verus-lang/verus) 把 Rust 契约与幽灵状态编译为验证条件发给 `Z3`；[Apalache](https://github.com/apalache-mc/apalache) 把 `TLA+` 规约符号编码到 `Z3`；`UC-KLEE`、`Alive2` 等符号执行与编译优化校验工具同样把等价判定卸载给 SMT。
 
 ### 契约前端与中间语言由来
 
 直接手写 Python `Z3` 公式适合理解原理与做原型差分，但遇到大型模块仍需要“把数学断言写进源码里”的契约语言。法国国家信息与自动化研究所（Inria）长期维护的 `Why3` 平台提出了中间验证语言 `WhyML`（`.mlw`），专门负责把源码契约翻译成验证条件（VC），再派发给 `Z3`、`CVC5` 或 `Alt-Ergo`。
 
-[MoonBit](https://github.com/moonbitlang/moonbit) `v1.0-rc3` 的 `moon prove` 正是沿袭了这条工程路线：前端读取源码中的 `where` 契约，降级生成 `.mlw` 文件，再交给外部 SMT 求解器核验；而编译正式产物时契约被擦除。它让你在第一关就能亲眼看到“手写 Z3 公式”和“编译器自动生成的公式”其实是同一种东西。
+[MoonBit](https://github.com/moonbitlang/moonbit-compiler) 的 `moon prove` 正是沿袭了这条工程路线：前端读取源码中的 `where` 契约，降级生成 `.mlw` 文件，再交给外部 SMT 求解器核验；而编译正式产物时契约被擦除。它让你在阶段 1 就能亲眼看到“手写 Z3 公式”和“编译器自动生成的公式”其实是同一种东西。
 
 ## 核心心智模型
 
@@ -35,9 +35,9 @@
 - 普通 Python 变量存的是**具体值**，表达式当场算出结果。
 - `Z3` 变量是**符号占位符**，你写的 `x + 1`、`ULE(x, 10)`、`And(a, b)` 只是在内存里拼装一棵**抽象语法树（AST）**，直到你把约束塞进 `Solver()` 并调用 `check()`，求解器才开始真正推演。
 
-### 求解器约束栈与三种判定结果
+### 求解器约束栈与判定结果
 
-`Solver` 对象内部维护一组按逻辑“且”关系叠加的断言约束，并支持 `push()` / `pop()` 临时入栈与回滚，便于复用公共前提连续检验多个命题。调用 `solver.check()` 只会返回三种结果：
+`Solver` 对象内部维护一组按逻辑“且”关系叠加的断言约束，并支持 `push()` / `pop()` 临时入栈与回滚，便于复用公共前提连续检验多个命题。调用 `solver.check()` 只会返回 3 种结果：
 
 - `sat`：存在至少一组满足当前全部约束的赋值。此时可调用 `solver.model()` 取出一组具体反例或见证解。
 - `unsat`：在数学上**不存在**任何一组赋值同时满足当前全部约束。
@@ -98,11 +98,11 @@
 | `Extract(hi, lo, x)` | 截取闭区间比特 `[hi:lo]` | 拆分寄存器位域或字节 |
 | `Concat(a, b)` | 高位接低位拼接 | 组合多字节字段 |
 
-### 无剧透完整小例子
+### 基础示例
 
-下面两个例子刻意使用无关的 8 位玩具领域（饱和加法与权限标志），你可以直接在 `labs/01-smt` 下用 `uv run python -c` 原样运行感受完整工作流。
+下面 2 个例子使用无关的 8 位饱和加法与权限标志，可以直接在 `labs/01-smt` 下用 `uv run python -c` 运行感受工作流。
 
-示例一——寻找 `sat` 反例并安全取出 Python `int` 与 `bool`：
+示例 1 - 寻找 `sat` 反例并安全取出 Python `int` 与 `bool`：
 
 ```python
 from z3 import And, BitVec, BitVecVal, Bool, Not, Solver, UGT, ULE, ZeroExt, is_true, sat
@@ -125,7 +125,7 @@ val_w = is_true(model.evaluate(write_en, model_completion=True))
 print(f"counterexample: a={val_a}, b={val_b}, write_en={val_w}")
 ```
 
-示例二——用 `unsat` 反证两个 8 位函数等价，并演示 `push()` / `pop()` 复用约束栈：
+示例 2 - 用 `unsat` 反证 2 个 8 位函数等价，并演示 `push()` / `pop()` 复用约束栈：
 
 ```python
 from z3 import BitVec, BitVecVal, If, Solver, ULE, sat, unsat
@@ -155,10 +155,10 @@ print("fixed version proven equivalent across all 256 byte values")
 s.pop()
 ```
 
-### 新手七个常见踩坑点
+### 常见踩坑点
 
 - **误用 Python `and`/`or`/`not`/`if`**：它们会立刻尝试把符号表达式转成真假值，直接报错或悄悄短路丢掉分支。公式内一律使用 `And`、`Or`、`Not`、`If`。
-- **误用 `bool(...)` 强转符号布尔值**：在 `z3-solver 5.5.0.0` 里，对未求值的符号布尔表达式（如 `bool(Bool("x"))`）调用 `bool(...)` 会抛出 `Z3Exception: Symbolic expressions cannot be cast to concrete Boolean values`；即使从 `model[flag]` 取出，若变量未参与约束也可能为 `None`。安全且通用的写法一律是 `is_true(model.evaluate(flag, model_completion=True))`。
+- **误用 `bool(...)` 强转符号布尔值**：对未求值的符号布尔表达式（如 `bool(Bool("x"))`）调用 `bool(...)` 会抛出 `Z3Exception: Symbolic expressions cannot be cast to concrete Boolean values`；即使从 `model[flag]` 取出，若变量未参与约束也可能为 `None`。安全且通用的写法一律是 `is_true(model.evaluate(flag, model_completion=True))`。
 - **忘写 `model_completion=True`**：如果某个变量没有出现在决定可满足性的核心约束里，`model[v]` 可能返回 `None` 或未化简表达式；`model.evaluate(v, model_completion=True)` 会强制补全为具体值。
 - **把 `BitVec` 当无符号却写了 `<`/`<=`/`>`/`>=`**：默认全部是有符号补码比较，`0xFFFFFFFFFFFFFFFF` 会被当成 `-1`，几乎必然造成隐蔽错误。无符号场景一律使用 `ULT`/`ULE`/`UGT`/`UGE`。
 - **混用 `Int` 与 `BitVec`**：`Int` 不会按 $2^{64}$ 回绕，也无法直接与 `BitVec` 做 `==` 或相加；若要比较无限精度和与定长和，统一使用 `ZeroExt` 把两边扩到同一更宽位向量。
@@ -167,11 +167,11 @@ s.pop()
 
 ## MoonBit 原生契约基础速查
 
-本关的 [mbt/guide.md](mbt/guide.md) 用本机 `MoonBit v1.0-rc3`（实测 `moon 0.1.20261218`）展示了同一问题的源码契约写法，只需掌握下面几个极简要素即可看懂。
+本阶段的 [mbt/guide.md](mbt/guide.md) 用 `MoonBit` 展示了同一问题的源码契约写法，只需掌握下面几个极简要素即可看懂。
 
 ### 清单配置与核心语法
 
-- **`moon.mod`**：模块级清单（本机新版已移除 `moon.mod.json`），记录 `name` 与 `version`。
+- **`moon.mod`**：模块级清单，记录 `name` 与 `version`。
 - **`moon.pkg`**：包级清单，通过 `options( "proof-enabled": true )` 开启证明前端。
 - **基础类型与字面量**：`Bool`、`Int`（默认 32 位）、`UInt64`（无符号 64 位字面量带 `UL` 后缀，例如 `0UL`、`128UL`）。
 - **导出定义**：`pub const` 定义公开常量，`pub fn` 定义公开函数；形参前缀 `_` 表示显式未使用。
@@ -197,8 +197,8 @@ where {
 
 - `proof_require`：前置条件，由调用方负责满足。
 - `proof_ensure`：后置条件，接收 `result` 并约束返回值性质。
-- 查看 `Why3` 中间式：在 `labs/01-smt/mbt` 下执行 `moon check`、`moon test`，并通过 `$env:Z3PATH` 指向 `labs/01-smt/.venv/bin/z3.exe` 后运行 `moon prove -v`，即可在 `_build/verif/*.mlw` 亲眼读到编译器生成的 `requires` 与 `ensures`（Windows 原生调用内建 `Why3` 遇上游 `\\?` 路径缺陷详见 [mbt/guide.md](mbt/guide.md)）。
+- 查看 `Why3` 中间式：在 `labs/01-smt/mbt` 下执行 `moon check`、`moon test`，并设置环境变量 `Z3PATH` 指向 `labs/01-smt/.venv` 中的 `z3` 可执行文件（Windows 为 `z3.exe`）后运行 `moon prove -v`，即可在 `_build/verif/*.mlw` 读到编译器生成的 `requires` 与 `ensures`（见 [mbt/guide.md](mbt/guide.md)）。
 
 ## 进入实战
 
-读完本册后，继续阅读 [guide.md](guide.md) 了解三道实战任务与验收标准，并在需要时运行 `python fvlab.py hint 01-smt <任务名>` 获取分级提示。
+读完本册后，继续阅读 [guide.md](guide.md) 了解 3 组实战任务与验收标准，并在需要时切到 TUI `4 提示` 页签或运行 `python fvlab.py hint 01-smt <任务名>` 获取分级提示。
