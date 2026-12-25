@@ -55,13 +55,30 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/02-pbt",
         "tools": "Proptest + Bolero + Miri",
         "dimension": "Property-based testing, unified harness & UB interpreter",
-        "status": "LOCKED",
+        "status": "OPEN",
         "prev": "01-smt (manual SMT formulas do not scale to complex parsers)",
         "goal": (
             "Generate structured inputs with shrinking (Proptest), write one "
             "portable harness (Bolero), and catch concrete unsafe Rust UB (Miri)."
         ),
-        "mbt_note": "No MoonBit task assigned yet; focuses on Rust MIR safety.",
+        "mbt_note": "Pure Rust stage; MoonBit is intentionally omitted here.",
+        "edit_files": [
+            "labs/02-pbt/src/task_a.rs",
+            "labs/02-pbt/src/task_b.rs",
+            "labs/02-pbt/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/02-pbt/src/example.rs",
+            "labs/02-pbt/tests/verify.rs",
+        ],
+        "targets": [
+            ("A1", "labs/02-pbt/src/task_a.rs", "decode_frame"),
+            ("A2", "labs/02-pbt/src/task_a.rs", "prop_frame_roundtrip"),
+            ("B1", "labs/02-pbt/src/task_b.rs", "align_range"),
+            ("B2", "labs/02-pbt/src/task_b.rs", "bolero_align_range_invariants"),
+            ("C1", "labs/02-pbt/src/task_c.rs", "read_u32_unaligned"),
+            ("C2", "labs/02-pbt/src/task_c.rs", "swap_adjacent_in_slice"),
+        ],
     },
     {
         "id": "03-bmc",
@@ -220,7 +237,49 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "Windows `moon prove` hits a known `\\\\?` path bug inside Why3 after "
             "generating `_build/verif/*.mlw`.",
         ),
-    }
+    },
+    "02-pbt": {
+        "a1": (
+            "`encode_frame` stores a little-endian `u16` length in `raw[1]` and `raw[2]`. "
+            "Check exact length equality (`raw.len() != 3 + len`).",
+            "Use `let len = u16::from_le_bytes([raw[1], raw[2]]) as usize;`, return "
+            "`Err(FrameErr::LengthMismatch)` when `raw.len() != 3 + len`, and return "
+            "`Ok((tag, raw[3..].to_vec()))`.",
+        ),
+        "a2": (
+            "Inside `prop_frame_roundtrip`, call `encode_frame(tag, &payload)` and "
+            "assert roundtrip equality plus trailing-byte and truncation rejections.",
+            "Use `prop_assert_eq!(decode_frame(&encoded), Ok((tag, payload)))`. Push a "
+            "byte onto a clone and assert `Err(FrameErr::LengthMismatch)`; pop a byte "
+            "when `!payload.is_empty()` and assert `Err(FrameErr::LengthMismatch)`.",
+        ),
+        "b1": (
+            "Validate `page_size.is_power_of_two()` and `len > 0` first, then replace "
+            "`wrapping_add` with `checked_add` so overflow near `u64::MAX` returns `None`.",
+            "Compute `let mask = page_size - 1;`, `let start = addr & !mask;`, "
+            "`let end_raw = addr.checked_add(len)?;`, "
+            "`let end = end_raw.checked_add(mask)? & !mask;`, then return `Some((start, end))`.",
+        ),
+        "b2": (
+            "Call `bolero::check!().with_type::<AlignInput>().for_each(|inp| { ... })` "
+            "with `let page_size = 1u64 << (inp.shift % 16);`.",
+            "Match `align_range(inp.addr, inp.len, page_size)`: if `Some((start, end))`, "
+            "assert `start % page_size == 0`, `end % page_size == 0`, `start <= inp.addr`, "
+            "`end > start`, and `end - inp.addr >= inp.len`; if `inp.len == 0`, assert `res.is_none()`.",
+        ),
+        "c1": (
+            "Run `python fvlab.py check 02-pbt` once BEFORE fixing to watch Miri catch "
+            "alignment UB that native x86-64 `cargo test` may miss.",
+            "Keep `offset.checked_add(4)?`, then replace `*(ptr as *const u32)` with "
+            "`bytes.as_ptr().add(offset).cast::<u32>().read_unaligned()` (or safe "
+            "`u32::from_le_bytes(bytes[offset..end].try_into().ok()?)`).",
+        ),
+        "c2": (
+            "Never create two overlapping `&mut u64` references from the same `&mut [u64]`.",
+            "After checking `let Some(next) = idx.checked_add(1)` and `next < slice.len()`, "
+            "simply call `slice.swap(idx, next);` with zero `unsafe`.",
+        ),
+    },
 }
 
 
@@ -251,9 +310,10 @@ def _is_01_smt_done() -> bool:
 def _find_def_line(path: Path, func_name: str) -> int | None:
     if not path.exists():
         return None
-    pattern = re.compile(rf"^def\s+{re.escape(func_name)}\s*\(")
+    py_pat = re.compile(rf"^def\s+{re.escape(func_name)}\s*\(")
+    rs_pat = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+{re.escape(func_name)}\s*(?:<[^>]*>)?\s*\(")
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        if pattern.match(line):
+        if py_pat.match(line) or rs_pat.match(line):
             return lineno
     return None
 
@@ -404,12 +464,52 @@ def _check_01_smt() -> int:
     return 0 if (z3_rc == 0 and mbt_rc == 0) else 1
 
 
+def _to_wsl_path(win_path: Path) -> str:
+    resolved = win_path.resolve()
+    drive = resolved.drive.rstrip(":").lower()
+    tail = resolved.as_posix().split(":", 1)[1].lstrip("/")
+    return f"/mnt/{drive}/{tail}"
+
+
+def _check_02_pbt() -> int:
+    lab_dir = ROOT / "labs" / "02-pbt"
+    cargo = shutil.which("cargo")
+    if not cargo:
+        print("Error: `cargo` not found on PATH.")
+        return 2
+
+    print("=== [1/2] Native Rust tests (Proptest + Bolero + verify) ===", flush=True)
+    native = subprocess.run([cargo, "test", "--no-fail-fast"], cwd=lab_dir)
+    native_rc = native.returncode
+
+    print("\n=== [2/2] WSL Ubuntu-26.04 Miri UB check ===", flush=True)
+    wsl = shutil.which("wsl")
+    if not wsl:
+        print("[SKIP] `wsl` not found on PATH; run `cargo +nightly miri test --test verify` manually.")
+        return 0 if native_rc == 0 else 1
+
+    manifest_wsl = _to_wsl_path(lab_dir / "Cargo.toml")
+    script = (
+        'export PATH="$HOME/.cargo/bin:$PATH"; '
+        f"cargo +nightly miri test --manifest-path '{manifest_wsl}' "
+        "--target-dir /tmp/fvlab-02-pbt-miri --test verify && "
+        f"cargo +nightly miri test --manifest-path '{manifest_wsl}' "
+        "--target-dir /tmp/fvlab-02-pbt-miri --lib example_0_miri_safe_slice"
+    )
+    miri = subprocess.run([wsl, "-d", "Ubuntu-26.04", "--", "bash", "-lc", script])
+    miri_rc = miri.returncode
+
+    return 0 if (native_rc == 0 and miri_rc == 0) else 1
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     lab_id = args.lab or "01-smt"
     if lab_id == "01-smt":
         return _check_01_smt()
+    if lab_id == "02-pbt":
+        return _check_02_pbt()
     if lab_id in LAB_BY_ID:
-        print(f"Lab '{lab_id}' is currently [LOCKED]. Finish 01-smt first.")
+        print(f"Lab '{lab_id}' is currently [LOCKED]. Finish current open stages first.")
         return 2
     print(f"Unknown lab '{lab_id}'. Run `python fvlab.py list` to see valid IDs.")
     return 2

@@ -20,7 +20,9 @@ python fvlab.py primer 01-smt --full
 python fvlab.py task 01-smt
 python fvlab.py hint 01-smt a1
 python fvlab.py hint 01-smt a1 --level 2
-python fvlab.py check 01-smt
+python fvlab.py primer 02-pbt
+python fvlab.py task 02-pbt
+python fvlab.py check 02-pbt
 ```
 
 ## 实验进度
@@ -30,7 +32,7 @@ python fvlab.py check 01-smt
 | 关卡目录 | 主用工具 | 核心维度 | 状态 |
 | :--: | :--: | :--: | :--: |
 | [labs/01-smt](labs/01-smt/guide.md) | `Z3` + [MoonBit `v1.0-rc3` 引申](labs/01-smt/mbt/guide.md) | SMT 位向量反证与契约初探（[课前导读](labs/01-smt/primer.md)） | 已开放 |
-| `labs/02-pbt` | `Proptest` + `Bolero` + `Miri` | 随机性质、统一 harness 与 UB 解释 | 待解锁 |
+| [labs/02-pbt](labs/02-pbt/guide.md) | `Proptest` + `Bolero` + `Miri` | 随机性质、统一 harness 与 UB 解释（[课前导读](labs/02-pbt/primer.md)） | 已开放 |
 | `labs/03-bmc` | `Kani` + `CBMC` | 位精确有界模型检验 | 待解锁 |
 | `labs/04-conc` | `Loom` + `Elle` | 原子内存序交错与黑盒历史检测 | 待解锁 |
 | `labs/05-dst` | `MadSim` | 确定性离散事件仿真与故障注入 | 待解锁 |

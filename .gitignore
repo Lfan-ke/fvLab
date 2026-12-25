@@ -7,6 +7,7 @@ __pycache__/
 *.py[cod]
 target/
 _build/
+proptest-regressions/
 _*
 CLAUDE.md
 AGENTS.md
