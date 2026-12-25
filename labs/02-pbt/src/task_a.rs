@@ -27,8 +27,11 @@ pub fn decode_frame(raw: &[u8]) -> Result<(u8, Vec<u8>), FrameErr> {
         return Err(FrameErr::TooShort);
     }
     let tag = raw[0];
-    let len = raw[1] as usize;
-    if raw.len() < 3 + len {
+    // let len = raw[1] as usize;
+    let len = u16::from_le_bytes([raw[1], raw[2]]) as usize;
+
+    // if raw.len() < 3 + len {
+    if raw.len() != 3 + len {
         return Err(FrameErr::LengthMismatch);
     }
     Ok((tag, raw[3..3 + len].to_vec()))
@@ -48,10 +51,30 @@ mod tests {
         /// 3. 删掉编码结果最后 1 字节（只要非空 payload）后，decode_frame 必须返回 Err(FrameErr::LengthMismatch)。
         #[test]
         fn prop_frame_roundtrip(
-            _tag in any::<u8>(),
-            _payload in prop::collection::vec(any::<u8>(), 0..=600)
+            tag in any::<u8>(),
+            payload in prop::collection::vec(any::<u8>(), 0..=600)
         ) {
-            todo!("TODO: write proptest! roundtrip, trailing-byte, and truncation properties");
+            // todo!("TODO: write proptest! roundtrip, trailing-byte, and truncation properties");
+            let encoded = encode_frame(tag, &payload);
+            prop_assert_eq!(
+                decode_frame(&encoded),
+                Ok((tag, payload.clone()))
+            );
+
+            let mut with_trailing = encoded.clone();
+            with_trailing.push(0xAA);
+            prop_assert_eq!(
+                decode_frame(&with_trailing),
+                Err(FrameErr::LengthMismatch)
+            );
+
+            if !payload.is_empty() {
+                let truncated = &encoded[..encoded.len() - 1];
+                prop_assert_eq!(
+                    decode_frame(truncated),
+                    Err(FrameErr::LengthMismatch)
+                );
+            }
         }
     }
 }
