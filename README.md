@@ -44,7 +44,7 @@ python fvlab.py check 01-smt
 | :--: | :--: | :--: | :--: |
 | 01 | [labs/01-smt](labs/01-smt/guide.md) | `Z3` | 64 位无符号回绕、区间暗桩反例求解与错误码优先序等价证明 |
 | 02 | [labs/02-pbt](labs/02-pbt/guide.md) | `Proptest` + `Bolero` + `Miri` | 随机属性缩减、跨引擎统一测试入口与未对齐 / 借用栈 UB 检测 |
-| 03 | `labs/03-bmc` | `Kani` + `CBMC` | C 与 Rust 环形缓冲源码级位精确有界模型检验及展开深度边界 |
+| 03 | [labs/03-bmc](labs/03-bmc/guide.md) | `Kani` + `CBMC` | C 与 Rust 环形缓冲源码级位精确有界模型检验及展开深度边界 |
 | 04 | `labs/04-conc` | `Loom` + `Elle` | 白盒 C11 原子内存序全交错搜索与黑盒并发读写历史环检测 |
 | 05 | `labs/05-dst` | `MadSim` | 异步调度、虚拟时钟接管与单种子确定性网络故障重放 |
 | 06 | `labs/06-model` | `TLA+` + `Apalache` + `Quint` + `Stateright` | 并发唤醒与锁序规约的显式状态枚举、SMT 符号检验与线性化验证 |

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from typing import Callable
@@ -122,6 +123,10 @@ def main() -> int:
         ("C1 find signalfd priority mismatch", _check_c1),
         ("C2 prove fixed signalfd equivalence", _check_c2),
     ]
+    raw_only = os.environ.get("FVLAB_ONLY_TARGETS", "").strip()
+    if raw_only:
+        wanted = {tok.strip().upper() for tok in raw_only.split(",") if tok.strip()}
+        checks = [(n, fn) for n, fn in checks if n.split()[0].upper() in wanted]
     passed = 0
     for name, fn in checks:
         start = time.perf_counter()

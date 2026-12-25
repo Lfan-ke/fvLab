@@ -603,6 +603,12 @@ TabPane {
     color: #9ece6a;
 }
 
+.jump-btn.state-running {
+    background: #182633;
+    color: #7dcfff;
+    text-style: bold;
+}
+
 .jump-btn:hover {
     background: #202838;
     color: #f0f4ff;

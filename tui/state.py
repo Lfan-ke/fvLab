@@ -162,6 +162,48 @@ def compute_lab_fingerprint(
     return result
 
 
+def compute_lab_file_hashes(
+    root: Path,
+    lab_meta: dict[str, Any],
+) -> tuple[dict[str, str], str]:
+    """Return ({target_rel: sha256}, shared_non_target_sha256) for fine-grained dirty tracking."""
+    lab_dir = (root / lab_meta["dir"]).resolve()
+    if not lab_dir.exists():
+        return {}, ""
+    target_rels = {str(rel).replace("\\", "/") for _t, rel, _f in lab_meta.get("targets", [])}
+    target_fps: dict[str, str] = {}
+    shared_digest = hashlib.sha256()
+
+    for dirpath, dirnames, filenames in os.walk(lab_dir):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith((".", "_")) and d not in IGNORE_DIRS
+        )
+        base = Path(dirpath)
+        for name in sorted(filenames):
+            if (
+                name.startswith((".", "#"))
+                or name in IGNORE_FILES
+                or name.endswith(IGNORE_SUFFIXES)
+            ):
+                continue
+            path = base / name
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            file_hash = _hash_file_cached(path, st.st_size, st.st_mtime_ns)
+            if file_hash is None:
+                continue
+            root_rel = path.relative_to(root.resolve()).as_posix()
+            if root_rel in target_rels:
+                target_fps[root_rel] = file_hash
+            else:
+                shared_digest.update(f"{root_rel}|{file_hash}\n".encode("utf-8"))
+    return target_fps, shared_digest.hexdigest()
+
+
 class StateStore:
     """Thread-safe persistent lazy verification state stored in .fvlab-state.json."""
 
@@ -287,6 +329,87 @@ class StateStore:
             self.data = {"_settings": settings} if isinstance(settings, dict) else {}
             self.save()
 
+    def _extract_verified_tasks_locked(
+        self,
+        entry: dict[str, Any] | None,
+        lab_meta: dict[str, Any],
+        now_files: dict[str, str],
+        now_shared: str,
+    ) -> tuple[dict[str, str], dict[str, str], bool]:
+        """Return (preserved_tasks, preserved_task_fps, extra_failed) valid under (now_files, now_shared)."""
+        targets = lab_meta.get("targets", [])
+        if not isinstance(entry, dict) or not targets:
+            return {}, {}, False
+
+        old_files = entry.get("file_fps")
+        old_shared = entry.get("shared_fp")
+        old_tasks = entry.get("tasks")
+        raw_task_fps = entry.get("task_fps")
+
+        if (
+            not isinstance(old_files, dict)
+            or not isinstance(old_tasks, dict)
+            or old_shared != now_shared
+        ):
+            return {}, {}, False
+
+        has_explicit_task_fps = isinstance(raw_task_fps, dict)
+        preserved_tasks: dict[str, str] = {}
+        preserved_fps: dict[str, str] = {}
+        for tag, rel, _fn in targets:
+            norm_rel = str(rel).replace("\\", "/")
+            key = str(tag).upper()
+            cur_hash = now_files.get(norm_rel)
+            if has_explicit_task_fps:
+                exp_hash = raw_task_fps.get(key)  # type: ignore[union-attr]
+            else:
+                exp_hash = old_files.get(norm_rel) if old_tasks.get(key) in ("passed", "fail") else None
+            if cur_hash and exp_hash == cur_hash and old_tasks.get(key) in ("passed", "fail"):
+                preserved_tasks[key] = old_tasks[key]
+                preserved_fps[key] = cur_hash
+            else:
+                preserved_tasks[key] = "todo"
+        extra_failed = bool(entry.get("extra_failed", False))
+        return preserved_tasks, preserved_fps, extra_failed
+
+    def _invalidate_modified_targets_locked(
+        self,
+        entry: dict[str, Any],
+        lab_meta: dict[str, Any],
+        current_fp: str,
+    ) -> None:
+        """Invalidate only targets whose source file changed; preserve untouched target verdicts."""
+        now_files, now_shared = compute_lab_file_hashes(self.root, lab_meta)
+        preserved, preserved_fps, _extra = self._extract_verified_tasks_locked(
+            entry,
+            lab_meta,
+            now_files,
+            now_shared,
+        )
+
+        entry["state"] = "todo"
+        entry["fingerprint"] = current_fp
+        entry["timed_out"] = False
+        entry["file_fps"] = now_files
+        entry["shared_fp"] = now_shared
+
+        if preserved and lab_meta.get("targets"):
+            entry["tasks"] = preserved
+            entry["task_fps"] = preserved_fps
+            total_cnt = len(lab_meta["targets"])
+            passed_cnt = sum(
+                1 for t, _r, _f in lab_meta["targets"] if preserved.get(str(t).upper()) == "passed"
+            )
+            entry["passed"] = passed_cnt
+            entry["total"] = total_cnt
+        else:
+            entry["tasks"] = {}
+            entry["task_fps"] = {}
+            entry.pop("extra_failed", None)
+            entry.pop("passed", None)
+            entry.pop("total", None)
+        self.save()
+
     def effective_state(self, lab_meta: dict[str, Any]) -> LabState:
         if lab_meta["status"] != "OPEN":
             return "locked"
@@ -298,17 +421,10 @@ class StateStore:
             saved_state = entry.get("state", "todo")
             if saved_state not in ("todo", "fail", "passed", "archived"):
                 return "todo"
-            if saved_state in ("passed", "archived", "fail"):
-                current_fp = compute_lab_fingerprint(self.root, lab_meta)
-                if entry.get("fingerprint") != current_fp:
-                    entry["state"] = "todo"
-                    entry["fingerprint"] = current_fp
-                    entry["tasks"] = {}
-                    entry["timed_out"] = False
-                    entry.pop("passed", None)
-                    entry.pop("total", None)
-                    self.save()
-                    return "todo"
+            current_fp = compute_lab_fingerprint(self.root, lab_meta)
+            if entry.get("fingerprint") != current_fp:
+                self._invalidate_modified_targets_locked(entry, lab_meta, current_fp)
+                return "todo"
             return saved_state  # type: ignore[return-value]
 
     def needs_legacy_task_migration(self, lab_id: str) -> bool:
@@ -322,7 +438,7 @@ class StateStore:
         """Return per-target LabState aligned with overall stage color semantics."""
         st = self.effective_state(lab_meta)
         tags = [str(tag).upper() for tag, _rel, _fn in lab_meta.get("targets", [])]
-        if st in ("locked", "todo", "passed", "archived"):
+        if st in ("locked", "passed", "archived"):
             return {t: st for t in tags}
         with self._lock:
             entry = self.data.get(lab_meta["id"])
@@ -351,8 +467,9 @@ class StateStore:
             total = entry.get("total")
             st = entry.get("state")
             if _is_real_int(passed) and _is_real_int(total) and total > 0:
-                # Avoid contradictory `🟥 5/5` if an auxiliary post-check failed
                 if st == "fail" and passed >= total:
+                    return ""
+                if st == "todo" and passed == 0:
                     return ""
                 return f"{passed}/{total}"
             return ""
@@ -369,14 +486,8 @@ class StateStore:
             entry = self.data.get(lab_id)
             if isinstance(entry, dict) and entry.get("fingerprint") == current_fp:
                 return False
-            if isinstance(entry, dict) and entry.get("state") in ("passed", "archived", "fail"):
-                entry["state"] = "todo"
-                entry["fingerprint"] = current_fp
-                entry["tasks"] = {}
-                entry["timed_out"] = False
-                entry.pop("passed", None)
-                entry.pop("total", None)
-                self.save()
+            if isinstance(entry, dict):
+                self._invalidate_modified_targets_locked(entry, lab_meta, current_fp)
             return True
 
     def record_check_result(
@@ -388,30 +499,113 @@ class StateStore:
         timed_out: bool = False,
         tasks: dict[str, str] | None = None,
         fingerprint: str | None = None,
+        only_targets: set[str] | None = None,
     ) -> LabState:
         lab_id = lab_meta["id"]
         fp = fingerprint or compute_lab_fingerprint(self.root, lab_meta, force=True)
-        new_state: LabState = "passed" if (rc == 0 and not timed_out) else "fail"
-        normalized_tasks: dict[str, str] = {}
+        file_fps, shared_fp = compute_lab_file_hashes(self.root, lab_meta)
+        targets = lab_meta.get("targets", [])
+        target_rel_map = {
+            str(tag).upper(): str(rel).replace("\\", "/") for tag, rel, _fn in targets
+        }
+
+        incoming_tasks: dict[str, str] = {}
         if tasks:
             for k, v in tasks.items():
                 if v in ("passed", "fail", "todo"):
-                    normalized_tasks[str(k).upper()] = v
-        if new_state == "passed":
-            for tag, _rel, _fn in lab_meta.get("targets", []):
-                normalized_tasks[str(tag).upper()] = "passed"
+                    incoming_tasks[str(k).upper()] = v
+
         with self._lock:
+            if not only_targets or not targets:
+                new_state: LabState = "passed" if (rc == 0 and not timed_out) else "fail"
+                normalized_tasks = dict(incoming_tasks)
+                if new_state == "passed":
+                    for key in target_rel_map:
+                        normalized_tasks[key] = "passed"
+                task_fps = {
+                    key: file_fps[rel]
+                    for key, rel in target_rel_map.items()
+                    if rel in file_fps and normalized_tasks.get(key) in ("passed", "fail")
+                }
+                all_targets_passed = bool(targets) and all(
+                    normalized_tasks.get(key) == "passed" for key in target_rel_map
+                )
+                extra_failed = bool(new_state == "fail" and not timed_out and all_targets_passed)
+                self.data[lab_id] = {
+                    "state": new_state,
+                    "fingerprint": fp,
+                    "file_fps": file_fps,
+                    "shared_fp": shared_fp,
+                    "task_fps": task_fps,
+                    "extra_failed": extra_failed,
+                    "passed": int(passed),
+                    "total": int(total),
+                    "timed_out": bool(timed_out),
+                    "tasks": normalized_tasks,
+                    "updated_at": int(time.time()),
+                }
+                self.save()
+                return new_state
+
+            only_up = {str(t).upper() for t in only_targets if str(t).upper() in target_rel_map}
+            prev_entry = self.data.get(lab_id)
+            merged_tasks, merged_fps, extra_failed = self._extract_verified_tasks_locked(
+                prev_entry if isinstance(prev_entry, dict) else None,
+                lab_meta,
+                file_fps,
+                shared_fp,
+            )
+            if not merged_tasks:
+                merged_tasks = {key: "todo" for key in target_rel_map}
+
+            for key in only_up:
+                rel = target_rel_map[key]
+                verdict = incoming_tasks.get(key)
+                if verdict is None:
+                    if rc == 0 and not timed_out:
+                        verdict = "passed"
+                    elif rc != 0 or timed_out:
+                        verdict = "fail"
+                    else:
+                        verdict = "todo"
+                merged_tasks[key] = verdict
+                if verdict in ("passed", "fail") and rel in file_fps:
+                    merged_fps[key] = file_fps[rel]
+                else:
+                    merged_fps.pop(key, None)
+
+            total_cnt = len(target_rel_map)
+            passed_cnt = sum(1 for key in target_rel_map if merged_tasks.get(key) == "passed")
+            any_fail = any(merged_tasks.get(key) == "fail" for key in target_rel_map)
+            all_verified_passed = (
+                passed_cnt == total_cnt
+                and all(
+                    merged_fps.get(key) == file_fps.get(rel)
+                    for key, rel in target_rel_map.items()
+                )
+            )
+            if timed_out or any_fail or (all_verified_passed and extra_failed):
+                new_state = "fail"
+            elif all_verified_passed:
+                new_state = "passed"
+            else:
+                new_state = "todo"
+
             self.data[lab_id] = {
                 "state": new_state,
                 "fingerprint": fp,
-                "passed": int(passed),
-                "total": int(total),
+                "file_fps": file_fps,
+                "shared_fp": shared_fp,
+                "task_fps": merged_fps,
+                "extra_failed": extra_failed,
+                "passed": int(passed_cnt),
+                "total": int(total_cnt),
                 "timed_out": bool(timed_out),
-                "tasks": normalized_tasks,
+                "tasks": merged_tasks,
                 "updated_at": int(time.time()),
             }
             self.save()
-        return new_state
+            return new_state
 
     def graduate_if_passed(self, lab_meta: dict[str, Any]) -> bool:
         if self.effective_state(lab_meta) != "passed":

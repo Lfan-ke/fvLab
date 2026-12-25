@@ -94,6 +94,10 @@ LABS: list[dict[str, Any]] = [
             ("C1", "labs/02-pbt/src/task_c.rs", "read_u32_unaligned"),
             ("C2", "labs/02-pbt/src/task_c.rs", "swap_adjacent_in_slice"),
         ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+            "B2": ["B1", "B2"],
+        },
         "test_map": {
             "verify_a1_decode_frame": "A1",
             "prop_frame_roundtrip": "A2",
@@ -110,14 +114,43 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/03-bmc",
         "tools": "Kani + CBMC",
         "dimension": "C 与 Rust 源码级位精确有界模型检验",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "02-pbt（随机采样即便跑上万次，仍会漏掉特定步数或魔数触发的深层分支）",
         "goal": (
-            "直接把 C 与 Rust 版 pipe 环形缓冲源码送入 CBMC 与 Kani 展开求解，"
-            "观察自动反例生成，以及展开深度上界 k 过小时出现的漏检假绿边界。"
+            "直接把 C 与 Rust 版 pipe 环形缓冲及 poll 掩码源码送入 CBMC 与 Kani 展开求解，"
+            "捕获跨回绕越界、32 位无符号回绕与 Linux 语义分叉，并验证展开完备性上界。"
         ),
-        "mbt_note": "对比有界循环展开与契约式无界归纳的适用边界。",
+        "mbt_note": "对比有界循环展开与后续阶段契约式无界归纳的适用边界。",
+        "examples": [
+            ("example.rs", "labs/03-bmc/src/example.rs"),
+            ("c/example.c", "labs/03-bmc/c/example.c"),
+        ],
+        "edit_files": [
+            "labs/03-bmc/src/task_a.rs",
+            "labs/03-bmc/c/task_b.c",
+            "labs/03-bmc/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/03-bmc/src/example.rs",
+            "labs/03-bmc/src/specs.rs",
+            "labs/03-bmc/c/example.c",
+            "labs/03-bmc/c/specs.h",
+            "labs/03-bmc/c/verify_b1.c",
+        ],
+        "targets": [
+            ("A1", "labs/03-bmc/src/task_a.rs", "pipe_push"),
+            ("A2", "labs/03-bmc/src/task_a.rs", "proof_pipe_ring_fifo"),
+            ("B1", "labs/03-bmc/c/task_b.c", "c_ring_write_batch"),
+            ("B2", "labs/03-bmc/c/task_b.c", "cbmc_harness_write_batch"),
+            ("C1", "labs/03-bmc/src/task_c.rs", "rust_pipe_poll_mask"),
+            ("C2", "labs/03-bmc/src/task_c.rs", "proof_poll_mask_matches_linux"),
+        ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+            "B2": ["B1", "B2"],
+            "C2": ["C1", "C2"],
+        },
     },
     {
         "num": 4,
@@ -329,6 +362,86 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "删掉整段 `unsafe` 块，直接调用标准库安全方法 `slice.swap(idx, next);` 并返回 `true`。",
         ),
     },
+    "03-bmc": {
+        "a1": (
+            "环形缓冲区容量 `PIPE_CAP = 4`，合法槽位下标只能是 `0..4`（即 `0, 1, 2, 3`）；"
+            "检查 `ring.write_pos + 1 > PIPE_CAP` 在 `write_pos == 3` 时算出了什么值。",
+            "在 `pipe_push(ring, byte)` 中，当 `write_pos == 3` 时 `3 + 1 == 4`，原本 `> 4` 为假导致 `write_pos` 变成越界的 `4`。\n\n"
+            "- 将更新语句改为 `ring.write_pos = (ring.write_pos + 1) % PIPE_CAP;`（或条件改为 `>= PIPE_CAP`）。",
+        ),
+        "a2": (
+            "同时创建 `PipeRing::new()` 与 `RefFifo::new()`，在 `for _ in 0..6` 循环内每步取 `let op: PipeOp = kani::any();`，"
+            "断言两边对 `Push` 和 `Pop` 的返回值始终一致，并保持 `#[kani::unwind(7)]`（6 次迭代 + 1 次退出确认）。",
+            "在 `proof_pipe_ring_fifo()` 中：\n\n"
+            "```rust\n"
+            "let mut ring = PipeRing::new();\n"
+            "let mut model = RefFifo::new();\n"
+            "for _ in 0..6 {\n"
+            "    match kani::any::<PipeOp>() {\n"
+            "        PipeOp::Push(b) => assert_eq!(pipe_push(&mut ring, b), model.push(b)),\n"
+            "        PipeOp::Pop => assert_eq!(pipe_pop(&mut ring), model.pop()),\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+        "b1": (
+            "`r->len + count` 在 32 位无符号加法下遇到大 `count`（如 `0xFFFFFFFF`）会直接回绕；"
+            "另外 `C_RING_CAP` 是 `4`（二进制 `0b100`），按位与 `& 4` 得到的是 `0` 或越界的 `4`，不是模 4 掩码。",
+            "在 `c_ring_write_batch(r, src, count)` 中：\n\n"
+            "- 先算剩余空间 `uint32_t avail = C_RING_CAP - r->len;`\n"
+            "- 裁剪长度 `uint32_t n = (count > avail) ? avail : count;`\n"
+            "- 循环内槽位改为 `uint32_t slot = (r->head + r->len + i) & (C_RING_CAP - 1u);`（或 `% C_RING_CAP`）。",
+        ),
+        "b2": (
+            "用 `nondet_u8()` / `nondet_u32()` 构造符号化的 `r`、`src[4]` 与无范围限制的 `count`，"
+            "通过 `__CPROVER_assume(r.head < C_RING_CAP && r.len <= C_RING_CAP);` 限定初始不变量后验证返回值与写入字节。",
+            "在 `cbmc_harness_write_batch(void)` 中：\n\n"
+            "```c\n"
+            "struct c_ring r;\n"
+            "uint8_t src[C_RING_CAP];\n"
+            "for (uint32_t i = 0u; i < C_RING_CAP; i++) {\n"
+            "    r.buf[i] = nondet_u8();\n"
+            "    src[i] = nondet_u8();\n"
+            "}\n"
+            "r.head = nondet_u32();\n"
+            "r.len = nondet_u32();\n"
+            "__CPROVER_assume(r.head < C_RING_CAP && r.len <= C_RING_CAP);\n"
+            "uint32_t old_len = r.len;\n"
+            "uint32_t count = nondet_u32();\n"
+            "uint32_t written = c_ring_write_batch(&r, src, count);\n"
+            "assert(written <= C_RING_CAP - old_len);\n"
+            "assert(r.len == old_len + written);\n"
+            "for (uint32_t i = 0u; i < written; i++) {\n"
+            "    assert(c_ring_at(&r, old_len + i) == src[i]);\n"
+            "}\n"
+            "```",
+        ),
+        "c1": (
+            "对照上方 `linux_pipe_poll_mask`：读端 `len > 0` 与 `writers == 0` 是两个独立叠加以位或合并的条件（不能用 `else if`）；"
+            "写端 `len < cap`（显式维护 `len` 时无需 `+ 1`）与 `readers == 0` 同样独立置位。",
+            "在 `rust_pipe_poll_mask(len, cap, readers, writers)` 中去掉两处 `else if` 与多余的 `+ 1`：\n\n"
+            "- `if len > 0 { mask |= POLLIN | POLLRDNORM; }`\n"
+            "- `if writers == 0 { mask |= POLLHUP; }`\n"
+            "- `if len < cap { mask |= POLLOUT | POLLWRNORM; }`\n"
+            "- `if readers == 0 { mask |= POLLERR; }`。",
+        ),
+        "c2": (
+            "用 `kani::any()` 声明 4 个符号入参，通过 `kani::assume(cap > 0 && cap <= 4096 && len <= cap);` 约束合法管道状态，"
+            "直接断言 `rust_pipe_poll_mask` 与 `linux_pipe_poll_mask` 返回值相等。",
+            "在 `proof_poll_mask_matches_linux()` 中：\n\n"
+            "```rust\n"
+            "let len: u16 = kani::any();\n"
+            "let cap: u16 = kani::any();\n"
+            "let readers: u8 = kani::any();\n"
+            "let writers: u8 = kani::any();\n"
+            "kani::assume(cap > 0 && cap <= 4096 && len <= cap);\n"
+            "assert_eq!(\n"
+            "    rust_pipe_poll_mask(len, cap, readers, writers),\n"
+            "    linux_pipe_poll_mask(len, cap, readers, writers)\n"
+            ");\n"
+            "```",
+        ),
+    },
 }
 
 # Verified 0-Token.Error Pygments lexer mapping across all 10 stages
@@ -423,6 +536,89 @@ _TEX_SYMBOL_MAP: tuple[tuple[str, str], ...] = (
 
 def strip_ansi(text: str) -> str:
     return _RE_ANSI_CSI.sub("", text)
+
+
+def _strip_code_comments(src: str, suffix: str) -> str:
+    """Strip single-line and block comments while preserving string literals."""
+    ext = suffix.lower()
+    c_like = ext in (".rs", ".c", ".h", ".mbt", ".mbtp", ".mbti", ".rtl", ".qnt")
+    py_like = ext in (".py",)
+    lean_like = ext in (".lean",)
+    tla_like = ext in (".tla", ".mlw")
+
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        # Double-quoted string literal (preserve contents so active TODO strings survive)
+        if ch == '"':
+            out.append(ch)
+            i += 1
+            while i < n:
+                c2 = src[i]
+                out.append(c2)
+                i += 1
+                if c2 == "\\" and i < n:
+                    out.append(src[i])
+                    i += 1
+                elif c2 == '"':
+                    break
+            continue
+
+        # Python single-quoted string literal
+        if py_like and ch == "'":
+            out.append(ch)
+            i += 1
+            while i < n:
+                c2 = src[i]
+                out.append(c2)
+                i += 1
+                if c2 == "\\" and i < n:
+                    out.append(src[i])
+                    i += 1
+                elif c2 == "'":
+                    break
+            continue
+
+        # Line comments
+        if (c_like and ch == "/" and nxt == "/") or (py_like and ch == "#") or (
+            lean_like and ch == "-" and nxt == "-"
+        ) or (tla_like and ch == "\\" and nxt == "*"):
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+
+        # Block comments: /* ... */, /- ... -/, (* ... *)
+        if c_like and ch == "/" and nxt == "*":
+            end = src.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if lean_like and ch == "/" and nxt == "-":
+            end = src.find("-/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if tla_like and ch == "(" and nxt == "*":
+            end = src.find("*)", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def has_active_todo(path: Path, marker: str) -> bool:
+    """Return True only if `marker` appears outside comments in `path`."""
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if marker not in raw:
+        return False
+    return marker in _strip_code_comments(raw, path.suffix)
 
 
 def _convert_tex_expr(expr: str) -> str:
@@ -577,6 +773,44 @@ def find_def_line(path: Path, symbol: str | int) -> int | None:
 
 
 _find_def_line = find_def_line
+
+
+def expand_only_targets(
+    meta: dict[str, Any],
+    raw_only: str | list[str] | tuple[str, ...] | set[str] | None,
+) -> list[str] | None:
+    """Parse and transitively expand target tags (e.g. 'C2' -> ['C1', 'C2']) in stage order."""
+    if raw_only is None:
+        return None
+    if isinstance(raw_only, str):
+        tokens = [tok.strip().upper() for tok in raw_only.split(",") if tok.strip()]
+    else:
+        tokens = []
+        for item in raw_only:
+            for tok in str(item).split(","):
+                if tok.strip():
+                    tokens.append(tok.strip().upper())
+    if not tokens:
+        return None
+
+    valid_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    valid_set = set(valid_tags)
+    if any(tok not in valid_set for tok in tokens):
+        return []
+
+    raw_deps: dict[str, list[str]] = meta.get("target_deps", {})
+    deps = {str(k).upper(): [str(v).upper() for v in vals] for k, vals in raw_deps.items()}
+    expanded: set[str] = set()
+    queue = list(tokens)
+    while queue:
+        cur = queue.pop(0)
+        if cur in expanded:
+            continue
+        expanded.add(cur)
+        for dep in deps.get(cur, ()):
+            if dep in valid_set and dep not in expanded:
+                queue.append(dep)
+    return [t for t in valid_tags if t in expanded]
 
 
 def _find_uv() -> str | None:
@@ -756,7 +990,7 @@ def _merge_lattice(store_map: dict[str, str], tag: str, status: str) -> None:
         store_map[key] = "todo"
 
 
-def _check_01_smt() -> tuple[int, dict[str, str]]:
+def _check_01_smt(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
     lab_dir = ROOT / "labs" / "01-smt"
     uv = _find_uv()
     if not uv:
@@ -765,6 +999,10 @@ def _check_01_smt() -> tuple[int, dict[str, str]]:
 
     clean_env = os.environ.copy()
     clean_env.pop("VIRTUAL_ENV", None)
+    if only_set:
+        clean_env["FVLAB_ONLY_TARGETS"] = ",".join(sorted(only_set))
+    else:
+        clean_env.pop("FVLAB_ONLY_TARGETS", None)
     tasks: dict[str, str] = {}
 
     def _on_z3_line(line: str) -> None:
@@ -777,7 +1015,12 @@ def _check_01_smt() -> tuple[int, dict[str, str]]:
                 "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
             )
 
-    print("=== [1/2] Python Z3 验收 (labs/01-smt/verify.py) ===", flush=True)
+    step_hdr = (
+        f"=== [单题] Python Z3 验收 ({','.join(sorted(only_set))}) ==="
+        if only_set
+        else "=== [1/2] Python Z3 验收 (labs/01-smt/verify.py) ==="
+    )
+    print(step_hdr, flush=True)
     z3_rc = _stream_run(
         [uv, "run", "--project", str(lab_dir), "python", "verify.py"],
         cwd=lab_dir,
@@ -787,7 +1030,7 @@ def _check_01_smt() -> tuple[int, dict[str, str]]:
 
     mbt_dir = lab_dir / "mbt"
     mbt_rc = 0
-    if mbt_dir.exists():
+    if not only_set and mbt_dir.exists():
         print("\n=== [2/2] MoonBit 契约对照检查 (labs/01-smt/mbt) ===", flush=True)
         moon = _find_moon()
         if not moon:
@@ -853,52 +1096,65 @@ def _run_miri_step(
     cargo: str,
     lab_dir: Path,
     clean_env: dict[str, str],
+    only_set: set[str] | None = None,
 ) -> tuple[int, bool, bool]:
     """Run Miri checks natively or via WSL; return (miri_rc, c1_ok, c2_ok)."""
+    want_c1 = only_set is None or "C1" in only_set
+    want_c2 = only_set is None or "C2" in only_set
     if _has_native_miri(cargo):
-        all_rc = _stream_run(
-            [cargo, "+nightly", "miri", "test", "--test", "verify"],
-            cwd=lab_dir,
-            env=clean_env,
+        if only_set is None:
+            all_rc = _stream_run(
+                [cargo, "+nightly", "miri", "test", "--test", "verify"],
+                cwd=lab_dir,
+                env=clean_env,
+            )
+            ex_rc = _stream_run(
+                [cargo, "+nightly", "miri", "test", "--lib", "example_0_miri_safe_slice"],
+                cwd=lab_dir,
+                env=clean_env,
+            )
+            if all_rc == 0:
+                return (0 if ex_rc == 0 else 1), True, True
+        c1_rc = (
+            _stream_run(
+                [
+                    cargo,
+                    "+nightly",
+                    "miri",
+                    "test",
+                    "--test",
+                    "verify",
+                    "--",
+                    "--exact",
+                    "verify_c1_read_u32_unaligned",
+                ],
+                cwd=lab_dir,
+                env=clean_env,
+            )
+            if want_c1
+            else 0
         )
-        ex_rc = _stream_run(
-            [cargo, "+nightly", "miri", "test", "--lib", "example_0_miri_safe_slice"],
-            cwd=lab_dir,
-            env=clean_env,
+        c2_rc = (
+            _stream_run(
+                [
+                    cargo,
+                    "+nightly",
+                    "miri",
+                    "test",
+                    "--test",
+                    "verify",
+                    "--",
+                    "--exact",
+                    "verify_c2_swap_adjacent_in_slice",
+                ],
+                cwd=lab_dir,
+                env=clean_env,
+            )
+            if want_c2
+            else 0
         )
-        if all_rc == 0:
-            return (0 if ex_rc == 0 else 1), True, True
-        c1_rc = _stream_run(
-            [
-                cargo,
-                "+nightly",
-                "miri",
-                "test",
-                "--test",
-                "verify",
-                "--",
-                "--exact",
-                "verify_c1_read_u32_unaligned",
-            ],
-            cwd=lab_dir,
-            env=clean_env,
-        )
-        c2_rc = _stream_run(
-            [
-                cargo,
-                "+nightly",
-                "miri",
-                "test",
-                "--test",
-                "verify",
-                "--",
-                "--exact",
-                "verify_c2_swap_adjacent_in_slice",
-            ],
-            cwd=lab_dir,
-            env=clean_env,
-        )
-        return 1, (c1_rc == 0), (c2_rc == 0)
+        ok = (not want_c1 or c1_rc == 0) and (not want_c2 or c2_rc == 0)
+        return (0 if ok else 1), (c1_rc == 0), (c2_rc == 0)
 
     if sys.platform == "win32":
         wsl = shutil.which("wsl")
@@ -918,19 +1174,29 @@ def _run_miri_step(
                 )
                 return _stream_run([*base_prefix, script, "_", manifest_win], env=clean_env)
 
-            all_rc = _wsl_miri("--test verify")
-            ex_rc = _wsl_miri("--lib example_0_miri_safe_slice")
-            if all_rc == 0:
-                return (0 if ex_rc == 0 else 1), True, True
-            c1_rc = _wsl_miri("--test verify -- --exact verify_c1_read_u32_unaligned")
-            c2_rc = _wsl_miri("--test verify -- --exact verify_c2_swap_adjacent_in_slice")
-            return 1, (c1_rc == 0), (c2_rc == 0)
+            if only_set is None:
+                all_rc = _wsl_miri("--test verify")
+                ex_rc = _wsl_miri("--lib example_0_miri_safe_slice")
+                if all_rc == 0:
+                    return (0 if ex_rc == 0 else 1), True, True
+            c1_rc = (
+                _wsl_miri("--test verify -- --exact verify_c1_read_u32_unaligned")
+                if want_c1
+                else 0
+            )
+            c2_rc = (
+                _wsl_miri("--test verify -- --exact verify_c2_swap_adjacent_in_slice")
+                if want_c2
+                else 0
+            )
+            ok = (not want_c1 or c1_rc == 0) and (not want_c2 or c2_rc == 0)
+            return (0 if ok else 1), (c1_rc == 0), (c2_rc == 0)
 
     print("[FAIL] 未检测到 Miri，请安装: rustup toolchain install nightly --component miri", flush=True)
     return 1, False, False
 
 
-def _check_02_pbt() -> tuple[int, dict[str, str]]:
+def _check_02_pbt(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
     meta = LAB_BY_ID["02-pbt"]
     lab_dir = ROOT / "labs" / "02-pbt"
     cargo = shutil.which("cargo")
@@ -954,48 +1220,89 @@ def _check_02_pbt() -> tuple[int, dict[str, str]]:
             return
         pre_only = mapped.startswith("!")
         tag = mapped[1:] if pre_only else mapped
+        if only_set is not None and tag.upper() not in only_set:
+            return
         if verdict == "ok":
             if not pre_only:
                 _merge_lattice(tasks, tag, "passed")
         else:
             _merge_lattice(tasks, tag, "fail")
 
-    print("=== [1/2] 本机 Rust 测试 (Proptest + Bolero + verify) ===", flush=True)
-    native_rc = _stream_run(
-        [cargo, "test", "--no-fail-fast"],
-        cwd=lab_dir,
-        env=clean_env,
-        on_line=_on_rust_line,
-    )
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    need_miri = any(t in ("C1", "C2") for t in active_tags)
 
-    print("\n=== [2/2] Miri 未定义行为检查 ===", flush=True)
-    miri_rc, c1_ok, c2_ok = _run_miri_step(
-        cargo=cargo,
-        lab_dir=lab_dir,
-        clean_env=clean_env,
-    )
-    if c1_ok and tasks.get("C1") != "fail":
-        _merge_lattice(tasks, "C1", "passed")
-        print("[PASS] C1 Miri 未对齐读取检查通过", flush=True)
+    if only_set is None:
+        print("=== [1/2] 本机 Rust 测试 (Proptest + Bolero + verify) ===", flush=True)
+        native_rc = _stream_run(
+            [cargo, "test", "--no-fail-fast"],
+            cwd=lab_dir,
+            env=clean_env,
+            on_line=_on_rust_line,
+        )
     else:
-        _merge_lattice(tasks, "C1", "fail")
-        print("[FAIL] C1 Miri 检出未对齐读取或越界缺陷", flush=True)
+        print(f"=== [单题] 本机 Rust 测试 ({','.join(active_tags)}) ===", flush=True)
+        target_cmds: dict[str, list[str]] = {
+            "A1": [cargo, "test", "--test", "verify", "--", "--exact", "verify_a1_decode_frame"],
+            "A2": [cargo, "test", "--lib", "--", "--exact", "task_a::tests::prop_frame_roundtrip"],
+            "B1": [cargo, "test", "--test", "verify", "--", "--exact", "verify_b1_align_range"],
+            "B2": [cargo, "test", "--lib", "--", "--exact", "task_b::tests::bolero_align_range_invariants"],
+            "C1": [cargo, "test", "--test", "verify", "--", "--exact", "verify_c1_read_u32_unaligned"],
+            "C2": [cargo, "test", "--test", "verify", "--", "--exact", "verify_c2_swap_adjacent_in_slice"],
+        }
+        native_rc = 0
+        for tag in active_tags:
+            step_rc = _stream_run(
+                target_cmds[tag],
+                cwd=lab_dir,
+                env=clean_env,
+                on_line=_on_rust_line,
+            )
+            if step_rc != 0:
+                native_rc = 1
+                _merge_lattice(tasks, tag, "fail")
 
-    if c2_ok and tasks.get("C2") != "fail":
-        _merge_lattice(tasks, "C2", "passed")
-        print("[PASS] C2 Miri Stacked Borrows 借用栈检查通过", flush=True)
-    else:
-        _merge_lattice(tasks, "C2", "fail")
-        print("[FAIL] C2 Miri 检出 Stacked Borrows 借用违例或交换缺陷", flush=True)
+    for tag in active_tags:
+        if tag not in ("C1", "C2") and tag not in tasks and native_rc != 0:
+            _merge_lattice(tasks, tag, "fail")
+            print(f"[FAIL] {tag} Rust 编译或测试未通过", flush=True)
 
-    target_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
-    passed_cnt = sum(1 for t in target_tags if tasks.get(t) == "passed")
-    print(f"\nSummary: {passed_cnt}/{len(target_tags)} passed", flush=True)
-    rc = 0 if (native_rc == 0 and miri_rc == 0 and passed_cnt == len(target_tags)) else 1
+    miri_rc = 0
+    if need_miri:
+        hdr = "\n=== [单题] Miri 未定义行为检查 ===" if only_set else "\n=== [2/2] Miri 未定义行为检查 ==="
+        print(hdr, flush=True)
+        miri_rc, c1_ok, c2_ok = _run_miri_step(
+            cargo=cargo,
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+            only_set=only_set,
+        )
+        if only_set is None or "C1" in only_set:
+            if c1_ok and tasks.get("C1") != "fail":
+                _merge_lattice(tasks, "C1", "passed")
+                print("[PASS] C1 Miri 未对齐读取检查通过", flush=True)
+            else:
+                _merge_lattice(tasks, "C1", "fail")
+                print("[FAIL] C1 Miri 检出未对齐读取或越界缺陷", flush=True)
+
+        if only_set is None or "C2" in only_set:
+            if c2_ok and tasks.get("C2") != "fail":
+                _merge_lattice(tasks, "C2", "passed")
+                print("[PASS] C2 Miri Stacked Borrows 借用栈检查通过", flush=True)
+            else:
+                _merge_lattice(tasks, "C2", "fail")
+                print("[FAIL] C2 Miri 检出 Stacked Borrows 借用违例或交换缺陷", flush=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    rc = 0 if (native_rc == 0 and miri_rc == 0 and passed_cnt == len(active_tags)) else 1
     return rc, tasks
 
 
-def _check_generic_verify_py(lab_id: str) -> tuple[int, dict[str, str]]:
+def _check_generic_verify_py(
+    lab_id: str,
+    only_set: set[str] | None = None,
+) -> tuple[int, dict[str, str]]:
     """Default convention checker for future stages declaring labs/<stage>/verify.py."""
     meta = LAB_BY_ID[lab_id]
     lab_dir = ROOT / meta["dir"]
@@ -1011,6 +1318,10 @@ def _check_generic_verify_py(lab_id: str) -> tuple[int, dict[str, str]]:
     )
     clean_env = os.environ.copy()
     clean_env.pop("VIRTUAL_ENV", None)
+    if only_set:
+        clean_env["FVLAB_ONLY_TARGETS"] = ",".join(sorted(only_set))
+    else:
+        clean_env.pop("FVLAB_ONLY_TARGETS", None)
     tasks: dict[str, str] = {}
 
     def _on_line(line: str) -> None:
@@ -1027,9 +1338,366 @@ def _check_generic_verify_py(lab_id: str) -> tuple[int, dict[str, str]]:
     return rc, tasks
 
 
-CHECKERS: dict[str, Callable[[], tuple[int, dict[str, str]]]] = {
+def _run_bmc_shell(
+    cmd_body: str,
+    *,
+    lab_dir: Path,
+    clean_env: dict[str, str],
+    quiet: bool = False,
+) -> int:
+    """Execute a CBMC/Kani shell command natively on POSIX or via WSL on Windows."""
+    env_preamble = (
+        'for d in "$HOME"/.kani/kani-*/bin; do [ -d "$d" ] && export PATH="$d:$PATH"; done; '
+        '[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"; '
+        'export PATH="$HOME/.cargo/bin:/usr/local/bin:$PATH"; '
+    )
+    if sys.platform != "win32":
+        bash = shutil.which("bash") or "/bin/bash"
+        full_script = f'{env_preamble}cd "$1" || exit 2; {cmd_body}'
+        argv = [bash, "-lc", full_script, "_", str(lab_dir.resolve())]
+    else:
+        wsl = shutil.which("wsl")
+        distro = _detect_preferred_wsl_distro(wsl) if wsl else None
+        if not (wsl and distro):
+            if not quiet:
+                print(
+                    "[FAIL] Windows 下需通过 WSL 运行 CBMC 与 Kani，未检测到可用 Ubuntu WSL 发行版。",
+                    flush=True,
+                )
+            return 2
+        full_script = (
+            f"{env_preamble}"
+            'ldir=$(wslpath -u "$1") || exit 2; '
+            '[ -d "$ldir" ] || { echo "错误: 无法解析目录: $1 -> $ldir"; exit 2; }; '
+            'cd "$ldir" || exit 2; '
+            f"{cmd_body}"
+        )
+        argv = [wsl, "-d", distro, "--exec", "bash", "-lc", full_script, "_", str(lab_dir.resolve())]
+
+    if quiet:
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            argv,
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=no_win,
+        )
+        return proc.returncode
+    return _stream_run(argv, env=clean_env)
+
+
+def _check_03_bmc(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    meta = LAB_BY_ID["03-bmc"]
+    lab_dir = ROOT / "labs" / "03-bmc"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a = any(t in ("A1", "A2") for t in active_tags)
+    want_b = any(t in ("B1", "B2") for t in active_tags)
+    want_c = any(t in ("C1", "C2") for t in active_tags)
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    clean_env["NO_COLOR"] = "1"
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    native_rc = 0
+    if only_set is None:
+        cargo = shutil.which("cargo")
+        if not cargo:
+            print("错误: 未在 PATH 中找到 `cargo`。")
+            return 2, {}
+        print("=== [1/4] Rust 语法与基础示例检查 (cargo test) ===", flush=True)
+        native_rc = _stream_run([cargo, "test", "--no-fail-fast"], cwd=lab_dir, env=clean_env)
+
+    probe_parts: list[str] = []
+    if want_b or only_set is None:
+        probe_parts.append("command -v cbmc >/dev/null 2>&1")
+    if want_a or want_c or only_set is None:
+        probe_parts.append("command -v cargo-kani >/dev/null 2>&1")
+    tool_probe = (
+        _run_bmc_shell(
+            " && ".join(probe_parts),
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+            quiet=True,
+        )
+        if probe_parts
+        else 0
+    )
+    if tool_probe != 0:
+        print(
+            "\n[FAIL] 未检测到 `cbmc` 或 `cargo-kani`（Linux/WSL 安装: apt install cbmc && cargo install --locked kani-verifier && cargo kani setup）。",
+            flush=True,
+        )
+        for tag in active_tags:
+            _emit("FAIL", tag, "缺少 CBMC / Kani 验证工具链")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+
+    kani_prep_clib = (
+        'mkdir -p "$tdir"; '
+        'clib_arg=""; '
+        'if [ -f c/c_poll.c ] && command -v goto-cc >/dev/null 2>&1; then '
+        '  goto-cc -c c/c_poll.c -o "$tdir/c_poll_goto.o" && '
+        '  ar rcs "$tdir/libc_poll_goto.a" "$tdir/c_poll_goto.o" && '
+        '  clib_arg="-Z c-ffi --c-lib $tdir/libc_poll_goto.a"; '
+        'fi; '
+    )
+    kani_base = (
+        'tdir="/tmp/fvlab-03-bmc-kani-$(id -u)"; '
+        f"{kani_prep_clib}"
+        'cargo kani --target-dir "$tdir" --output-format terse $clib_arg'
+    )
+    kani_mut = (
+        'tdir="/tmp/fvlab-03-bmc-kani-mut-$(id -u)"; '
+        f"{kani_prep_clib}"
+        'RUSTFLAGS="--cfg fvlab_mutant" cargo kani --target-dir "$tdir" --output-format terse $clib_arg'
+    )
+    cbmc_flags = (
+        "--unwind 5 --unwinding-assertions "
+        "--bounds-check --pointer-check "
+        "--signed-overflow-check --unsigned-overflow-check "
+        "--stop-on-fail --compact-trace --verbosity 4"
+    )
+
+    ex_kani_rc = 0
+    ex_c_rc = 0
+    a1_rc = 0
+    a2_ok = True
+    b1_rc = 0
+    b2_ok = True
+    c1_rc = 0
+    c2_ok = True
+
+    if want_a:
+        hdr_a = (
+            "\n=== [单题] 任务 A - Rust 环形缓冲与展开深度 (Kani) ==="
+            if only_set
+            else "\n=== [2/4] 任务 A - Rust 环形缓冲与展开深度 (Kani) ==="
+        )
+        print(hdr_a, flush=True)
+        if native_rc != 0:
+            if only_set is None or "A1" in only_set:
+                _emit("FAIL", "A1", "Rust 源码编译或基础单测未通过")
+                a1_rc = 1
+            if only_set is None or "A2" in only_set:
+                _emit("FAIL", "A2", "Rust 源码编译或基础单测未通过")
+                a2_ok = False
+            ex_kani_rc = 1
+        else:
+            if only_set is None:
+                ex_kani_rc = _run_bmc_shell(
+                    f"{kani_base} --harness example_0_prove_clamp --harness example_0_unwind_loop",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                    quiet=True,
+                )
+                if ex_kani_rc != 0:
+                    _run_bmc_shell(
+                        f"{kani_base} --harness example_0_prove_clamp --harness example_0_unwind_loop",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                    )
+
+            if only_set is None or "A1" in only_set:
+                print("--- [A1] 验证 pipe_push ---", flush=True)
+                a1_rc = _run_bmc_shell(
+                    f"{kani_base} --harness verify_a1_pipe_push",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if a1_rc == 0:
+                    _emit("PASS", "A1", "Kani 6 步任意读写序列穷举通过：pipe_push 回绕安全")
+                else:
+                    _emit("FAIL", "A1", "Kani 检出 pipe_push 在跨回绕写入时越界或失配")
+
+            if only_set is None or "A2" in only_set:
+                if has_active_todo(lab_dir / "src" / "task_a.rs", "FVLAB_TODO_A2"):
+                    _emit("TODO", "A2", "请在 src/task_a.rs 中补全 proof_pipe_ring_fifo 证明桩")
+                    a2_ok = False
+                else:
+                    print("--- [A2] 验证 proof_pipe_ring_fifo ---", flush=True)
+                    a2_rc = _run_bmc_shell(
+                        f"{kani_base} --harness proof_pipe_ring_fifo",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                    )
+                    if a2_rc == 0:
+                        a2_mut_rc = _run_bmc_shell(
+                            f"{kani_mut} --harness proof_pipe_ring_fifo",
+                            lab_dir=lab_dir,
+                            clean_env=clean_env,
+                            quiet=True,
+                        )
+                        if a2_mut_rc != 0:
+                            _emit("PASS", "A2", "proof_pipe_ring_fifo 通过 Kani 展开完备性与跨回绕变异检定")
+                            a2_ok = True
+                        else:
+                            _emit(
+                                "FAIL",
+                                "A2",
+                                "proof_pipe_ring_fifo 展开步数或断言过弱（需覆盖 6 步 Push/Pop 并比对 RefFifo 返回值）",
+                            )
+                            a2_ok = False
+                    else:
+                        _emit("FAIL", "A2", "proof_pipe_ring_fifo 未通过 Kani 验证")
+                        a2_ok = False
+
+    if want_b:
+        hdr_b = (
+            "\n=== [单题] 任务 B - C 环形缓冲批量写入 (CBMC) ==="
+            if only_set
+            else "\n=== [3/4] 任务 B - C 环形缓冲批量写入 (CBMC) ==="
+        )
+        print(hdr_b, flush=True)
+        if only_set is None:
+            ex_c_rc = _run_bmc_shell(
+                f"cbmc c/example.c --function example_0_cbmc_entry {cbmc_flags}",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+                quiet=True,
+            )
+            if ex_c_rc != 0:
+                _run_bmc_shell(
+                    f"cbmc c/example.c --function example_0_cbmc_entry {cbmc_flags}",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+
+        if only_set is None or "B1" in only_set:
+            print("--- [B1] 验证 c_ring_write_batch ---", flush=True)
+            b1_rc = _run_bmc_shell(
+                f"cbmc c/verify_b1.c --function verify_b1_entry {cbmc_flags}",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if b1_rc == 0:
+                _emit("PASS", "B1", "CBMC 位精确穷举通过：c_ring_write_batch 无溢出与越界")
+            else:
+                _emit("FAIL", "B1", "CBMC 检出 c_ring_write_batch 存在无符号回绕或槽位越界")
+
+        if only_set is None or "B2" in only_set:
+            if has_active_todo(lab_dir / "c" / "task_b.c", "FVLAB_TODO_B2"):
+                _emit("TODO", "B2", "请在 c/task_b.c 中补全 cbmc_harness_write_batch 证明入口")
+                b2_ok = False
+            else:
+                print("--- [B2] 验证 cbmc_harness_write_batch ---", flush=True)
+                b2_rc = _run_bmc_shell(
+                    f"cbmc c/task_b.c --function cbmc_harness_write_batch {cbmc_flags}",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if b2_rc == 0:
+                    b2_mut_rc = _run_bmc_shell(
+                        f"cbmc -DFVLAB_MUTANT_B2 c/task_b.c --function cbmc_harness_write_batch {cbmc_flags}",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        quiet=True,
+                    )
+                    if b2_mut_rc != 0:
+                        _emit("PASS", "B2", "cbmc_harness_write_batch 通过有界验证与跨回绕变异检定")
+                        b2_ok = True
+                    else:
+                        _emit(
+                            "FAIL",
+                            "B2",
+                            "cbmc_harness_write_batch 断言过弱（需覆盖任意 head 并用 c_ring_at 校验写入字节）",
+                        )
+                        b2_ok = False
+                else:
+                    _emit("FAIL", "B2", "cbmc_harness_write_batch 未通过 CBMC 验证")
+                    b2_ok = False
+
+    if want_c:
+        hdr_c = (
+            "\n=== [单题] 任务 C - 跨实现 Linux pipe_poll 语义等价 (Kani) ==="
+            if only_set
+            else "\n=== [4/4] 任务 C - 跨实现 Linux pipe_poll 语义等价 (Kani) ==="
+        )
+        print(hdr_c, flush=True)
+        if native_rc != 0:
+            if only_set is None or "C1" in only_set:
+                _emit("FAIL", "C1", "Rust 源码编译或基础单测未通过")
+                c1_rc = 1
+            if only_set is None or "C2" in only_set:
+                _emit("FAIL", "C2", "Rust 源码编译或基础单测未通过")
+                c2_ok = False
+        else:
+            if only_set is None or "C1" in only_set:
+                print("--- [C1] 验证 rust_pipe_poll_mask ---", flush=True)
+                c1_rc = _run_bmc_shell(
+                    f"{kani_base} --harness verify_c1_poll_mask",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if c1_rc == 0:
+                    _emit("PASS", "C1", "Kani 全输入域反证通过：rust_pipe_poll_mask 与 Linux 语义一致")
+                else:
+                    _emit("FAIL", "C1", "Kani 检出 rust_pipe_poll_mask 与 Linux 金标存在事件掩码分叉")
+
+            if only_set is None or "C2" in only_set:
+                if has_active_todo(lab_dir / "src" / "task_c.rs", "FVLAB_TODO_C2"):
+                    _emit("TODO", "C2", "请在 src/task_c.rs 中补全 proof_poll_mask_matches_linux 证明桩")
+                    c2_ok = False
+                else:
+                    print("--- [C2] 验证 proof_poll_mask_matches_linux ---", flush=True)
+                    c2_rc = _run_bmc_shell(
+                        f"{kani_base} --harness proof_poll_mask_matches_linux",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                    )
+                    if c2_rc == 0:
+                        c2_mut_rc = _run_bmc_shell(
+                            f"{kani_mut} --harness proof_poll_mask_matches_linux",
+                            lab_dir=lab_dir,
+                            clean_env=clean_env,
+                            quiet=True,
+                        )
+                        if c2_mut_rc != 0:
+                            _emit("PASS", "C2", "proof_poll_mask_matches_linux 通过全定义域等价证明与变异检定")
+                            c2_ok = True
+                        else:
+                            _emit(
+                                "FAIL",
+                                "C2",
+                                "proof_poll_mask_matches_linux 前置假设过窄（需覆盖 1..=4096 容量与全部读写端组合）",
+                            )
+                            c2_ok = False
+                    else:
+                        _emit("FAIL", "C2", "proof_poll_mask_matches_linux 未通过 Kani 验证")
+                        c2_ok = False
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        native_rc == 0
+        and ex_c_rc == 0
+        and ex_kani_rc == 0
+        and b1_rc == 0
+        and b2_ok
+        and a1_rc == 0
+        and a2_ok
+        and c1_rc == 0
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
+CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
+    "03-bmc": _check_03_bmc,
 }
 
 
@@ -1043,25 +1711,34 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"阶段 '{lab_id}' 当前尚未解锁，请先完成已开放阶段。")
         return 2
 
+    raw_only = getattr(args, "only", None)
+    only_list = expand_only_targets(meta, raw_only)
+    if raw_only and not only_list:
+        valid = ", ".join(str(t) for t, _r, _f in meta.get("targets", []))
+        print(f"错误: 阶段 '{lab_id}' 中不存在子题 '{raw_only}'，可选编号：{valid}")
+        return 2
+    only_set = set(only_list) if only_list else None
+
     from tui.state import StateStore, compute_lab_fingerprint, invalidate_fp_cache
 
     invalidate_fp_cache(ROOT / meta["dir"])
     start_fp = compute_lab_fingerprint(ROOT, meta, force=True)
     checker = CHECKERS.get(lab_id)
     if checker is not None:
-        rc, tasks = checker()
+        rc, tasks = checker(only_set)
     else:
-        rc, tasks = _check_generic_verify_py(lab_id)
+        rc, tasks = _check_generic_verify_py(lab_id, only_set)
 
     if os.environ.get("FVLAB_TUI_WORKER") != "1":
         invalidate_fp_cache(ROOT / meta["dir"])
         end_fp = compute_lab_fingerprint(ROOT, meta, force=True)
         if start_fp == end_fp:
             target_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+            active_tags = [t for t in target_tags if only_set is None or t in only_set]
             total_cnt = max(1, len(target_tags))
-            if target_tags:
-                passed_cnt = sum(1 for t in target_tags if tasks.get(t) == "passed")
-                if rc == 0 and not tasks:
+            if active_tags:
+                passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+                if rc == 0 and not tasks and only_set is None:
                     passed_cnt = total_cnt
             else:
                 passed_cnt = total_cnt if rc == 0 else 0
@@ -1073,6 +1750,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                 timed_out=False,
                 tasks=tasks,
                 fingerprint=end_fp,
+                only_targets=only_set,
             )
     return rc
 
@@ -1161,6 +1839,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="运行指定阶段的验收测试。")
     p_check.add_argument("lab", nargs="?", default="01-smt", help="默认: 01-smt")
+    p_check.add_argument(
+        "--only",
+        default=None,
+        help="仅验收指定子题（逗号分隔，如 C1 或 A1,A2；有前置依赖会自动连带）。",
+    )
     p_check.set_defaults(func=cmd_check)
 
     p_hint = sub.add_parser("hint", help="查看指定题目的分级提示。")

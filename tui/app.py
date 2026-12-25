@@ -271,31 +271,47 @@ class StageStrip(Static):
 
 
 class JumpItem(Static):
-    """Single-line non-wrapping target function jump row with arrow/Enter/mouse activation."""
+    """Single-line target row: click leading square for single-task check, click text to jump."""
 
     can_focus = True
 
-    def __init__(self, label: str, *, item_id: str, classes: str) -> None:
+    def __init__(self, label: str, *, item_id: str, target_tag: str, classes: str) -> None:
         super().__init__(label, id=item_id, classes=classes, markup=False)
         self.label_text = label
+        self.target_tag = target_tag
 
     def set_text(self, text: str) -> None:
         self.label_text = text
         self.update(text)
 
-    def _activate(self) -> None:
+    def _activate_jump(self) -> None:
         app = self.app
         if isinstance(app, FvLabApp) and self.id:
             app.activate_jump_item(self.id)
 
+    def _activate_single_check(self) -> None:
+        app = self.app
+        if isinstance(app, FvLabApp) and self.target_tag:
+            app.run_target_check(self.target_tag)
+
     def on_click(self, event: Click) -> None:
+        if event.button != 1:
+            return
         event.stop()
-        self._activate()
+        pad_l = self.styles.padding.left
+        if 0 <= event.x < pad_l + 2:
+            self._activate_single_check()
+        else:
+            self._activate_jump()
 
     def on_key(self, event: Key) -> None:
-        if event.key in ("enter", "space"):
+        if event.key == "enter":
             event.stop()
-            self._activate()
+            self._activate_jump()
+            return
+        if event.key == "space":
+            event.stop()
+            self._activate_single_check()
             return
         if event.key in ("up", "down", "k", "j") and self.parent is not None:
             siblings = [w for w in self.parent.children if isinstance(w, JumpItem) and w.display]
@@ -375,6 +391,7 @@ class FvLabApp(App[int]):
         self._docs_subdoc: Path | None = None
         self._check_running = False
         self._checking_lab: str | None = None
+        self._checking_targets: tuple[str, ...] | None = None
         self._logs_by_lab: dict[str, list[str]] = {}
         self._active_run_logs: list[str] = []
         self.store = StateStore(fvlab.ROOT)
@@ -739,6 +756,33 @@ class FvLabApp(App[int]):
             lineno = (fvlab.find_def_line(path, func_name) if func_name else None) or fallback_lineno
             self._open_in_vscode(path, lineno)
 
+    def run_target_check(self, tag: str) -> None:
+        meta = self._lab_meta()
+        if meta["status"] != "OPEN":
+            self.notify("本阶段尚未解锁", severity="warning")
+            return
+        expanded = fvlab.expand_only_targets(meta, tag)
+        if not expanded:
+            return
+        self._start_check(
+            self.current_lab,
+            switch_tab=False,
+            only_targets=tuple(expanded),
+        )
+
+    def _pending_running_targets(self, lab_id: str) -> set[str]:
+        if (
+            self._check_running
+            and self._checking_lab == lab_id
+            and self._checking_targets is not None
+        ):
+            return {
+                t.upper()
+                for t in self._checking_targets
+                if t.upper() not in self._run_tasks
+            }
+        return set()
+
     def _sync_sidebar_selection(self) -> None:
         list_view = self.query_one("#lab-list", ListView)
         for idx, item in enumerate(fvlab.LABS):
@@ -772,13 +816,19 @@ class FvLabApp(App[int]):
                 )
                 return
             t_states = self._effective_live_task_states(cur)
+            pending_run = self._pending_running_targets(cur["id"])
+            frame = SPINNER_FRAMES[self._spin_idx % len(SPINNER_FRAMES)]
             parts: list[str] = []
             passed_cnt = 0
             for tag, _rel, _fn in targets:
-                st: LabState = t_states.get(str(tag).upper(), "todo")
+                key = str(tag).upper()
+                st: LabState = t_states.get(key, "todo")
                 if st in ("passed", "archived"):
                     passed_cnt += 1
-                parts.append(STATE_META[st]["dot"])
+                if key in pending_run:
+                    parts.append(f"[bold #7dcfff]{frame} [/]")
+                else:
+                    parts.append(STATE_META[st]["dot"])
             total_tasks = len(targets)
             self.query_one("#stage-segments", StageStrip).update(
                 f"{''.join(parts)} [#7e889c]{passed_cnt:02d}/{total_tasks:02d}[/]"
@@ -801,7 +851,12 @@ class FvLabApp(App[int]):
     def _effective_live_task_states(self, meta: dict[str, Any]) -> dict[str, LabState]:
         if self._check_running and self._checking_lab == meta["id"]:
             tags = [str(tag).upper() for tag, _rel, _fn in meta.get("targets", [])]
-            live: dict[str, LabState] = {t: "todo" for t in tags}
+            if self._checking_targets is not None:
+                live = self.store.task_states(meta)
+                for t in self._checking_targets:
+                    live[t.upper()] = "todo"
+            else:
+                live = {t: "todo" for t in tags}
             for k, v in self._run_tasks.items():
                 if v == "passed":
                     live[k] = "passed"
@@ -815,20 +870,24 @@ class FvLabApp(App[int]):
     def _refresh_task_button_styles(self) -> None:
         meta = self._lab_meta()
         t_states = self._effective_live_task_states(meta)
+        pending_run = self._pending_running_targets(meta["id"])
+        frame = SPINNER_FRAMES[self._spin_idx % len(SPINNER_FRAMES)]
 
         for btn_id, tag, loc, func_name in self._jump_specs:
             try:
                 row = self.query_one(f"#{btn_id}", JumpItem)
             except Exception:
                 continue
-            st: LabState = t_states.get(tag.upper(), "todo")
-            dot = STATE_META[st]["dot"]
+            tag_up = tag.upper()
+            st: LabState = t_states.get(tag_up, "todo")
+            is_spinning = tag_up in pending_run
+            dot = f"{frame} " if is_spinning else STATE_META[st]["dot"]
             row.set_text(
                 f"{dot} {tag:<{self._jump_tag_w}}  {loc:<{self._jump_loc_w}}  {func_name}"
             )
             for cls in ALL_STATE_CLASSES:
                 row.remove_class(cls)
-            row.add_class(f"state-{st}")
+            row.add_class("state-running" if is_spinning else f"state-{st}")
 
         for btn_id, key in self._hint_task_ids.items():
             try:
@@ -840,8 +899,11 @@ class FvLabApp(App[int]):
             for cls in ALL_STATE_CLASSES:
                 btn.remove_class(cls)
             tag_up = key.upper()
-            if tag_up in t_states and not is_selected:
-                btn.add_class(f"state-{t_states[tag_up]}")
+            if not is_selected:
+                if tag_up in pending_run:
+                    btn.add_class("state-running")
+                elif tag_up in t_states:
+                    btn.add_class(f"state-{t_states[tag_up]}")
 
     def _sync_cached_progress_bar(self, cur_state: LabState) -> None:
         if self._check_running:
@@ -850,13 +912,14 @@ class FvLabApp(App[int]):
         score_widget = self.query_one("#check-score", Static)
         entry = self.store.data.get(self.current_lab)
         if (
-            cur_state in ("fail", "passed", "archived")
+            cur_state in ("todo", "fail", "passed", "archived")
             and isinstance(entry, dict)
             and isinstance(entry.get("passed"), int)
             and not isinstance(entry.get("passed"), bool)
             and isinstance(entry.get("total"), int)
             and not isinstance(entry.get("total"), bool)
             and entry["total"] > 0
+            and (cur_state != "todo" or entry["passed"] > 0)
         ):
             p, t = int(entry["passed"]), int(entry["total"])
             bar.update(total=t, progress=p)
@@ -877,14 +940,25 @@ class FvLabApp(App[int]):
         """Return (seen_targets, passed_targets, total_targets) for the running stage."""
         meta = fvlab.LAB_BY_ID.get(self._checking_lab or self.current_lab, {})
         target_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
-        if target_tags:
-            seen = sum(1 for t in target_tags if t in self._run_tasks)
-            passed = sum(1 for t in target_tags if self._run_tasks.get(t) == "passed")
-            return seen, passed, len(target_tags)
+        if self._checking_targets is not None:
+            active_tags = [t.upper() for t in self._checking_targets]
+        else:
+            active_tags = target_tags
+        if active_tags:
+            seen = sum(1 for t in active_tags if t in self._run_tasks)
+            passed = sum(1 for t in active_tags if self._run_tasks.get(t) == "passed")
+            return seen, passed, len(active_tags)
         if self._summary_override is not None:
             p, tot = self._summary_override
             return tot, p, max(1, tot)
         return 0, 0, 1
+
+    def _running_pill_text(self, frame: str, elapsed: int) -> str:
+        if self._checking_targets:
+            joined = ",".join(self._checking_targets)
+            tag_lbl = joined if len(joined) <= 5 else f"{self._checking_targets[0]}+"
+            return f"{frame} {tag_lbl}"
+        return f"{frame} {elapsed}s"
 
     def _running_spinner_text(self) -> tuple[str, str]:
         frame = SPINNER_FRAMES[self._spin_idx % len(SPINNER_FRAMES)]
@@ -892,6 +966,8 @@ class FvLabApp(App[int]):
         seen, passed, total = self._live_target_counts()
         if seen > 0:
             score_txt = f"{frame} {passed}/{total} · {elapsed}s"
+        elif self._checking_targets:
+            score_txt = f"{frame} {','.join(self._checking_targets)} · {elapsed}s"
         else:
             score_txt = f"{frame} {elapsed}s"
         return frame, score_txt
@@ -903,11 +979,15 @@ class FvLabApp(App[int]):
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER_FRAMES)
         frame, score_txt = self._running_spinner_text()
         elapsed = int(max(0.0, time.monotonic() - self._check_started_at))
-        pill_txt = f"{frame} {elapsed}s"
+        pill_txt = self._running_pill_text(frame, elapsed)
         if self._checking_lab == self.current_lab:
             self.query_one("#state-pill", Button).label = pill_txt
             self.query_one("#btn-quick-check", Button).label = pill_txt
             self.query_one("#btn-run-check", Button).label = f"{frame} 停止"
+            if self._checking_targets is not None:
+                self._refresh_task_button_styles()
+                if self._strip_mode == "tasks":
+                    self._refresh_bottom_bar()
         else:
             short_id = (self._checking_lab or "")[:2]
             self.query_one("#btn-run-check", Button).label = f"{frame} 停 {short_id}"
@@ -945,7 +1025,7 @@ class FvLabApp(App[int]):
             run_btn.set_class(True, "state-running")
             self.query_one("#check-score", Static).update(score_txt)
             if is_cur_running:
-                pill_txt = f"{frame} {elapsed}s"
+                pill_txt = self._running_pill_text(frame, elapsed)
                 wide_pill.add_class("state-running")
                 narrow_pill.add_class("state-running")
                 wide_pill.label = pill_txt
@@ -963,7 +1043,7 @@ class FvLabApp(App[int]):
             score = self.store.score_text(self.current_lab)
             badge = (
                 f"{info['dot']} {score}"
-                if (score and cur_state in ("fail", "passed", "archived"))
+                if (score and cur_state in ("todo", "fail", "passed", "archived"))
                 else f"{info['dot']} {info['short']}"
             )
             wide_pill.add_class(f"state-{cur_state}")
@@ -1223,14 +1303,20 @@ class FvLabApp(App[int]):
         self._jump_loc_w = max(12, *(len(r[2]) for r in rows_data))
         self._jump_specs = rows_data
         widgets = []
+        pending_run = self._pending_running_targets(meta["id"])
+        frame = SPINNER_FRAMES[self._spin_idx % len(SPINNER_FRAMES)]
         for btn_id, tag, loc, func_name in rows_data:
-            st: LabState = t_states.get(tag.upper(), "todo")
-            dot = STATE_META[st]["dot"]
+            tag_up = tag.upper()
+            st: LabState = t_states.get(tag_up, "todo")
+            is_spinning = tag_up in pending_run
+            dot = f"{frame} " if is_spinning else STATE_META[st]["dot"]
+            cls_state = "state-running" if is_spinning else f"state-{st}"
             widgets.append(
                 JumpItem(
                     f"{dot} {tag:<{self._jump_tag_w}}  {loc:<{self._jump_loc_w}}  {func_name}",
                     item_id=btn_id,
-                    classes=f"jump-btn state-{st}",
+                    target_tag=tag_up,
+                    classes=f"jump-btn {cls_state}",
                 )
             )
         await container.mount(*widgets)
@@ -1694,6 +1780,7 @@ class FvLabApp(App[int]):
             kill_process_tree(proc)
         self._check_running = False
         self._checking_lab = None
+        self._checking_targets = None
         self._stop_spinner()
         if user_stopped and was_running and not self._shutting_down:
             msg = "[已停止] 已手动终止当前验收。"
@@ -1711,11 +1798,13 @@ class FvLabApp(App[int]):
         start_fp: str,
         rc: int,
         timed_out: bool = False,
+        only_targets: tuple[str, ...] | None = None,
     ) -> None:
         if run_gen != self._run_gen or self._shutting_down:
             return
         self._check_running = False
         self._checking_lab = None
+        self._checking_targets = None
         self._stop_spinner()
         bar = self.query_one("#check-progress-bar", ProgressBar)
         score = self.query_one("#check-score", Static)
@@ -1733,22 +1822,33 @@ class FvLabApp(App[int]):
                 self.query_one("#check-log", RichLog).write(note)
             self._refresh_status_indicators()
             if self._watch_enabled and self.current_lab == lab_id:
-                self._start_check(lab_id, switch_tab=False)
+                self._start_check(lab_id, switch_tab=False, only_targets=only_targets)
             return
 
         target_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
-        if target_tags:
+        active_tags = (
+            [t.upper() for t in only_targets]
+            if only_targets is not None
+            else target_tags
+        )
+        if active_tags:
             total_cnt = len(target_tags)
-            if rc == 0 and not timed_out and not any(t in self._run_tasks for t in target_tags):
+            if (
+                only_targets is None
+                and rc == 0
+                and not timed_out
+                and not any(t in self._run_tasks for t in target_tags)
+            ):
                 passed_cnt = total_cnt
             else:
-                passed_cnt = sum(1 for t in target_tags if self._run_tasks.get(t) == "passed")
+                passed_cnt = sum(1 for t in active_tags if self._run_tasks.get(t) == "passed")
         elif self._summary_override is not None:
             passed_cnt, total_cnt = self._summary_override
         else:
             total_cnt = 1
             passed_cnt = 1 if (rc == 0 and not timed_out) else 0
 
+        only_set = {t.upper() for t in only_targets} if only_targets is not None else None
         self.store.record_check_result(
             meta,
             rc=rc,
@@ -1757,22 +1857,34 @@ class FvLabApp(App[int]):
             timed_out=timed_out,
             tasks=dict(self._run_tasks),
             fingerprint=end_fp,
+            only_targets=only_set,
         )
         if self.current_lab == lab_id:
             self._watch_fp = end_fp
-        bar.update(total=max(1, total_cnt), progress=passed_cnt)
+        saved_entry = self.store.data.get(lab_id, {})
+        disp_passed = int(saved_entry.get("passed", passed_cnt))
+        disp_total = max(1, int(saved_entry.get("total", total_cnt)))
+        bar.update(total=disp_total, progress=disp_passed)
         if timed_out:
             score.update("超时")
-        elif rc != 0 and passed_cnt >= total_cnt:
+        elif saved_entry.get("state") == "fail" and disp_passed >= disp_total:
             score.update("未过")
         else:
-            score.update(f"{passed_cnt}/{max(1, total_cnt)}")
+            score.update(f"{disp_passed}/{disp_total}")
         if self.current_lab != lab_id and self.query_one("#tabs", TabbedContent).active != "tab-check":
             self._rerender_check_log()
         self._refresh_status_indicators()
 
-    def _check_worker(self, lab_id: str, run_gen: int, start_fp: str) -> None:
+    def _check_worker(
+        self,
+        lab_id: str,
+        run_gen: int,
+        start_fp: str,
+        only_targets: tuple[str, ...] | None = None,
+    ) -> None:
         cmd = [sys.executable, str(fvlab.ROOT / "fvlab.py"), "check", lab_id]
+        if only_targets:
+            cmd.extend(["--only", ",".join(only_targets)])
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -1857,6 +1969,7 @@ class FvLabApp(App[int]):
                 start_fp,
                 rc,
                 timed_out_flag.is_set(),
+                only_targets,
             )
 
     # --- Actions ---
@@ -2009,7 +2122,12 @@ class FvLabApp(App[int]):
                 self._render_example()
             self._refresh_status_indicators()
 
-    def _start_check(self, lab_id: str, switch_tab: bool = True) -> None:
+    def _start_check(
+        self,
+        lab_id: str,
+        switch_tab: bool = True,
+        only_targets: tuple[str, ...] | None = None,
+    ) -> None:
         meta = fvlab.LAB_BY_ID[lab_id]
         if meta["status"] != "OPEN":
             self.notify("本阶段尚未解锁", severity="warning")
@@ -2017,7 +2135,7 @@ class FvLabApp(App[int]):
         if switch_tab:
             self.action_goto_tab("tab-check")
         if self._check_running:
-            if self._checking_lab == lab_id:
+            if self._checking_lab == lab_id and self._checking_targets == only_targets:
                 return
             self.abort_active_check(user_stopped=False)
 
@@ -2028,6 +2146,7 @@ class FvLabApp(App[int]):
         self._cancel_event.clear()
         self._check_running = True
         self._checking_lab = lab_id
+        self._checking_targets = only_targets
         self._check_started_at = time.monotonic()
         self._spin_idx = 0
         self._stop_spinner()
@@ -2037,14 +2156,24 @@ class FvLabApp(App[int]):
         self._run_tasks.clear()
         self._summary_override = None
         self.query_one("#check-progress-bar", ProgressBar).update(total=None)
-        self.query_one("#check-score", Static).update(f"{SPINNER_FRAMES[0]} 0s")
+        init_score = (
+            f"{SPINNER_FRAMES[0]} {','.join(only_targets)} · 0s"
+            if only_targets
+            else f"{SPINNER_FRAMES[0]} 0s"
+        )
+        self.query_one("#check-score", Static).update(init_score)
         self.query_one("#check-log", RichLog).clear()
         wdt_sec = self.store.wdt_for(meta)
-        self._append_log(run_gen, lab_id, f"$ python fvlab.py check {lab_id}  (WDT={wdt_sec}s)")
+        only_arg = f" --only {','.join(only_targets)}" if only_targets else ""
+        self._append_log(
+            run_gen,
+            lab_id,
+            f"$ python fvlab.py check {lab_id}{only_arg}  (WDT={wdt_sec}s)",
+        )
         self._refresh_status_indicators()
         threading.Thread(
             target=self._check_worker,
-            args=(lab_id, run_gen, start_fp),
+            args=(lab_id, run_gen, start_fp, only_targets),
             daemon=True,
         ).start()
 
@@ -2070,7 +2199,7 @@ class FvLabApp(App[int]):
             else:
                 self.action_run_check()
         elif btn_id in ("btn-quick-check", "state-pill"):
-            self.action_run_check()
+            self._start_check(self.current_lab, switch_tab=False)
         elif btn_id in ("btn-settings", "btn-wide-settings"):
             self.action_open_settings()
         elif btn_id == "btn-help":
