@@ -181,8 +181,10 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
         "c1": (
             "Create `Bool('fd_ok')`, `Bool('ptr_ok')`, and `BitVec('count', 64)`, "
             "then ask Z3 when `linux_signalfd_write` differs from `target_signalfd_write`.",
-            "After `s.check() == sat`, use `is_true(m.evaluate(fd_ok, model_completion=True))` "
-            "(or `bool(m[fd_ok])`) so Python gets real `bool` values alongside `int` count.",
+            "After `s.check() == sat`, avoid casting symbolic expressions with "
+            "`bool(...)` (e.g. `bool(Bool('x'))` raises `Z3Exception`, and `m[fd_ok]` "
+            "can be `None`); use `is_true(m.evaluate(fd_ok, model_completion=True))` "
+            "for booleans and `m[count].as_long()` for `count`.",
         ),
         "c2": (
             "Compare `fixed_signalfd_write` against `linux_signalfd_write`: on a "
@@ -239,7 +241,7 @@ def cmd_list(_args: argparse.Namespace) -> int:
             f"[{status:<6}] {item['id']:<10} | {item['tools']:<32} | {item['dimension']}"
         )
     print("-" * 78)
-    print("Next step: python fvlab.py intro 01-smt  |  python fvlab.py check 01-smt")
+    print("Next step: python fvlab.py intro 01-smt  |  python fvlab.py primer 01-smt  |  python fvlab.py check 01-smt")
     return 0
 
 
@@ -254,9 +256,40 @@ def cmd_intro(args: argparse.Namespace) -> int:
     print(f"  From prev : {item['prev']}")
     print(f"  Goal      : {item['goal']}")
     print(f"  MoonBit   : {item['mbt_note']}")
+    primer = ROOT / item["dir"] / "primer.md"
+    if primer.exists():
+        print(f"  Primer    : {primer}")
     guide = ROOT / item["dir"] / "guide.md"
     if guide.exists():
         print(f"  Guide     : {guide}")
+    return 0
+
+
+def cmd_primer(args: argparse.Namespace) -> int:
+    lab_id = args.lab or "01-smt"
+    item = LAB_BY_ID.get(lab_id)
+    if not item:
+        print(f"Unknown lab '{lab_id}'. Run `python fvlab.py list` to see valid IDs.")
+        return 2
+    primer = ROOT / item["dir"] / "primer.md"
+    if not primer.exists():
+        print(f"No primer found yet for lab '{lab_id}' (expected at {primer}).")
+        return 2
+    text = primer.read_text(encoding="utf-8")
+    if args.full:
+        print(text)
+        return 0
+    print(f"Primer for {lab_id}: {primer}")
+    print("-" * 78)
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and line.startswith("#"):
+            print(line)
+    print("-" * 78)
+    print(f"Print full text: python fvlab.py primer {lab_id} --full")
     return 0
 
 
@@ -337,6 +370,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_intro = sub.add_parser("intro", help="Show stage goal, link, and MoonBit note.")
     p_intro.add_argument("lab", help="Stage ID, e.g. 01-smt")
     p_intro.set_defaults(func=cmd_intro)
+
+    p_primer = sub.add_parser("primer", help="Show pre-lab primer outline (or --full text).")
+    p_primer.add_argument("lab", nargs="?", default="01-smt", help="Default: 01-smt")
+    p_primer.add_argument(
+        "--full",
+        action="store_true",
+        help="Print the complete primer markdown instead of its outline.",
+    )
+    p_primer.set_defaults(func=cmd_primer)
 
     p_check = sub.add_parser("check", help="Run verification checks for a stage.")
     p_check.add_argument("lab", nargs="?", default="01-smt", help="Default: 01-smt")

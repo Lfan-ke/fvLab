@@ -15,6 +15,8 @@
 ```bash
 python fvlab.py list
 python fvlab.py intro 01-smt
+python fvlab.py primer 01-smt
+python fvlab.py primer 01-smt --full
 python fvlab.py hint 01-smt a1
 python fvlab.py hint 01-smt a1 --level 2
 python fvlab.py check 01-smt
@@ -26,7 +28,7 @@ python fvlab.py check 01-smt
 
 | 关卡目录 | 主用工具 | 核心维度 | 状态 |
 | :--: | :--: | :--: | :--: |
-| [labs/01-smt](labs/01-smt/guide.md) | `Z3` + [MoonBit `v1.0-rc3` 引申](labs/01-smt/mbt/guide.md) | SMT 位向量反证与契约初探 | 已开放 |
+| [labs/01-smt](labs/01-smt/guide.md) | `Z3` + [MoonBit `v1.0-rc3` 引申](labs/01-smt/mbt/guide.md) | SMT 位向量反证与契约初探（[课前导读](labs/01-smt/primer.md)） | 已开放 |
 | `labs/02-pbt` | `Proptest` + `Bolero` + `Miri` | 随机性质、统一 harness 与 UB 解释 | 待解锁 |
 | `labs/03-bmc` | `Kani` + `CBMC` | 位精确有界模型检验 | 待解锁 |
 | `labs/04-conc` | `Loom` + `Elle` | 原子内存序交错与黑盒历史检测 | 待解锁 |
@@ -37,13 +39,21 @@ python fvlab.py check 01-smt
 | `labs/09-lean` | `Lean 4` | 依赖类型与迷你语义保持编译器 | 待解锁 |
 | `labs/10-rattle` | `anthropics/rattle` | `MIR`、`AnTT`、O3 后端与 `zlib` 四连审计 | 待解锁 |
 
-## VS Code 配对学习与双签规范
+## 单关标准学习流与双签规范
 
-本机可直接用 VS Code 打开本仓边改题边跑检查：
+本机可直接用 VS Code 打开本仓边读导读边写题：
 
 ```powershell
 code "c:\Users\heke\AllProjects\RustProjects\KernTest\fvLab"
 ```
+
+每一关固定按“零空降”五步推进，避免上来直接写题：
+
+1. 读该关的 `primer.md`（工具由来、历史沿革、现状定位、核心心智模型、基础语法速查与无剧透小例子）。
+2. 读该关的 `guide.md` 明确任务与验收判据。
+3. 动手完成题目，卡壳时依次看 `hint --level 1` 与 `--level 2`。
+4. 运行 `python fvlab.py check <lab>` 验证全部检查通过。
+5. 以仓库局部预设身份 `Leo Cheng <leo-cheng@vip.qq.com>` 执行 `git commit -s -S` 并推送；若做完后忘记提交，可让伴学助手在核验通过后按同一身份代为补签提交并推送。
 
 本仓使用两套独立提交身份区分脚手架与个人通关实验，均指向同一 GitHub 账户，并强制使用 `git commit -s -S` 签名留痕：
 

@@ -15,7 +15,9 @@ from z3 import (
     UGT,
     ULE,
     ZeroExt,
+    is_true,
     sat,
+    unsat,
 )
 
 EBADF = 9
