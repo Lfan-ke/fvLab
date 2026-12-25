@@ -32,17 +32,22 @@ LABS: list[dict[str, Any]] = [
             "`moon test` there, and inspect the generated Why3 .mlw file to "
             "preview Stage 07."
         ),
-        "edit_files": ["labs/01-smt/tasks.py"],
+        "edit_files": [
+            "labs/01-smt/task_a.py",
+            "labs/01-smt/task_b.py",
+            "labs/01-smt/task_c.py",
+        ],
         "readonly_files": [
+            "labs/01-smt/example.py",
             "labs/01-smt/verify.py",
             "labs/01-smt/mbt/lib.mbt",
         ],
         "targets": [
-            ("A1", "labs/01-smt/tasks.py", "task_a1_find_overflow"),
-            ("A2", "labs/01-smt/tasks.py", "task_a2_prove_safe_check"),
-            ("B", "labs/01-smt/tasks.py", "task_b_catch_middle_hole"),
-            ("C1", "labs/01-smt/tasks.py", "task_c1_find_signalfd_priority_diff"),
-            ("C2", "labs/01-smt/tasks.py", "task_c2_fix_and_prove_signalfd"),
+            ("A1", "labs/01-smt/task_a.py", "task_a1_find_overflow"),
+            ("A2", "labs/01-smt/task_a.py", "task_a2_prove_safe_check"),
+            ("B", "labs/01-smt/task_b.py", "task_b_catch_middle_hole"),
+            ("C1", "labs/01-smt/task_c.py", "task_c1_find_signalfd_priority_diff"),
+            ("C2", "labs/01-smt/task_c.py", "task_c2_fix_and_prove_signalfd"),
         ],
     },
     {
@@ -209,7 +214,7 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "mbt": (
             "Open `labs/01-smt/mbt/lib.mbt` and compare its `where { proof_require, proof_ensure }` "
-            "contract against `safe_bounds_check` in `tasks.py`.",
+            "contract against `task_a2_prove_safe_check` in `labs/01-smt/task_a.py`.",
             "Run `moon check` and `moon test` inside `labs/01-smt/mbt/`. Note that "
             "`moon 0.1.20261218` requires `moon.mod` (not `moon.mod.json`), and on "
             "Windows `moon prove` hits a known `\\\\?` path bug inside Why3 after "

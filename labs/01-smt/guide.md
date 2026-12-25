@@ -4,8 +4,11 @@
 
 ## 作答位置
 
-- **唯一需要修改的文件**：[tasks.py](tasks.py)（严格 1 题 1 函数，只需补充下面 5 个函数：`task_a1_find_overflow`、`task_a2_prove_safe_check`、`task_b_catch_middle_hole`、`task_c1_find_signalfd_priority_diff`、`task_c2_fix_and_prove_signalfd`）。
-- **文件内自带可跑参考示例**：`tasks.py` 顶部内置了 `example_0_find_sat` 与 `example_0_prove_unsat` 两个无关玩具示例，动手前可在 `labs/01-smt` 下先跑 `uv run python tasks.py` 照猫画虎。
+- **三个短小作答文件**（按主题拆分，每题严格 1 题 1 函数，各文件顶部均写明需补充的函数）：
+  - [task_a.py](task_a.py)：补充 `task_a1_find_overflow`（A1）与 `task_a2_prove_safe_check`（A2）。
+  - [task_b.py](task_b.py)：补充 `task_b_catch_middle_hole`（B）。
+  - [task_c.py](task_c.py)：补充 `task_c1_find_signalfd_priority_diff`（C1）与 `task_c2_fix_and_prove_signalfd`（C2）。
+- **只读参考示例**：[example.py](example.py) —— 内置 `example_0_find_sat` 与 `example_0_prove_unsat` 两个带逐行中文注释的无关玩具示例，动手前可在 `labs/01-smt` 下先跑 `uv run python example.py` 照猫画虎。
 - **只读验收文件**：[verify.py](verify.py) —— 不要修改。
 - **只读对照引申**：[mbt/guide.md](mbt/guide.md) 所在的 `labs/01-smt/mbt/` —— 只需运行观察 `moon check`、`moon test` 与生成的 `.mlw`，无需改代码。
 
@@ -44,27 +47,45 @@ uv sync
 uv run python verify.py
 ```
 
-初始状态下 `verify.py` 会输出 `0/5 passed` 与五项 `[TODO]`。只需编辑 `tasks.py` 中标记了 TODO 的位置，直到跑出 `5/5 passed`。
+初始状态下 `verify.py` 会输出 `0/5 passed` 与五项 `[TODO]`。只需分别编辑 `task_a.py`、`task_b.py`、`task_c.py` 中标记了 TODO 的函数，直到跑出 `5/5 passed`。
 
-## 三道实战任务
+## 任务甲——内存拷贝整数回绕
 
-### 任务甲——内存拷贝整数回绕与安全写法证明
+### 子题甲一
 
-- `task_a1_find_overflow()`：假设内核检查写法写成了 `ULE(offset + length, buf_size)`，且已知 `ULE(offset, buf_size)` 与 `ULE(length, buf_size)`。请用 Z3 找到一组具体值，使该错误检查放行，但 65 位真实数学和超过 `buf_size`。
-- `task_a2_prove_safe_check(offset, length, buf_size)`：在同一个函数里写出无溢出的安全检查表达式 `safe_expr`，并用 65 位零扩展反证它与数学真实条件 `offset + length <= buf_size` 在全部 64 位无符号输入上等价，返回 `(safe_expr, str(solver.check()))`（结论必须为 `"unsat"`）。
+**编号**：A1｜**文件**：[task_a.py](task_a.py)｜**函数**：`task_a1_find_overflow()`
 
-### 任务乙——一秒击破保边界坏中间暗桩
+假设内核检查写法写成了 `ULE(offset + length, buf_size)`，且已知 `ULE(offset, buf_size)` 与 `ULE(length, buf_size)`。请用 Z3 找到一组具体值，使该错误检查放行，但 65 位真实数学和超过 `buf_size`，返回 `{"offset": int, "length": int, "buf_size": int}`。
 
-`buggy_check(c)` 在 `0`、`1`、`8`、`4096`、`4097` 与 `UINT64_MAX` 这些常见边界上与 `ref_check(c)` 行为完全一致，唯独在 `count == 137` 时返回了错误码 `-EINVAL`。传统基于边界样本的测试会全部放过它。
+### 子题甲二
 
-- `task_b_catch_middle_hole()`：编写 Z3 差异公式 `ref_check(c) != buggy_check(c)`，解出并返回一个精确反例整数 `int`。
+**编号**：A2｜**文件**：[task_a.py](task_a.py)｜**函数**：`task_a2_prove_safe_check(offset, length, buf_size)`
 
-### 任务丙——符号化复现 `signalfd` 写错误优先序缺陷
+在同一个函数里写出无溢出的安全检查表达式 `safe_expr`，并用 65 位零扩展反证它与数学真实条件 `offset + length <= buf_size` 在全部 64 位无符号输入上等价，返回 `(safe_expr, str(solver.check()))`（结论必须为 `"unsat"`）。
+
+## 任务乙——击破保边界坏中间暗桩
+
+### 子题乙
+
+**编号**：B｜**文件**：[task_b.py](task_b.py)｜**函数**：`task_b_catch_middle_hole()`
+
+`buggy_check(c)` 在 `0`、`1`、`8`、`4096`、`4097` 与 `UINT64_MAX` 这些常见边界上与 `ref_check(c)` 行为完全一致，唯独在 `count == 137` 时返回了错误码 `-EINVAL`。传统基于边界样本的测试会全部放过它。请编写 Z3 差异公式 `ref_check(c) != buggy_check(c)`，解出并返回一个精确反例整数 `int`。
+
+## 任务丙——符号复现 signalfd 写错误优先序
 
 真实兼容测试中曾出现过一个经典语义差异：对 `write(signalfd, NULL, 128)`，Linux 先检查文件描述符是否支持写入并返回 `-EINVAL`，而某个目标内核先校验用户指针有效性并返回了 `-EFAULT`。
 
-- `task_c1_find_signalfd_priority_diff()`：利用已给出的 `linux_signalfd_write` 与 `target_signalfd_write` 表达式，让 Z3 求解 `linux != target` 的反例字典 `{"fd_ok": ..., "ptr_ok": ..., "count": ...}`。
-- `task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, count)`：在同一个函数里修复 `fixed_expr` 使其与 Linux 优先序一致，并用 Z3 反证两者在全部输入组合下等价，返回 `(fixed_expr, str(solver.check()))`（结论必须为 `"unsat"`）。
+### 子题丙一
+
+**编号**：C1｜**文件**：[task_c.py](task_c.py)｜**函数**：`task_c1_find_signalfd_priority_diff()`
+
+利用已给出的 `linux_signalfd_write` 与 `target_signalfd_write` 表达式，让 Z3 求解 `linux != target` 的反例字典 `{"fd_ok": bool, "ptr_ok": bool, "count": int}`。
+
+### 子题丙二
+
+**编号**：C2｜**文件**：[task_c.py](task_c.py)｜**函数**：`task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, count)`
+
+在同一个函数里修复 `fixed_expr` 使其与 Linux 优先序一致，并用 Z3 反证两者在全部输入组合下等价，返回 `(fixed_expr, str(solver.check()))`（结论必须为 `"unsat"`）。
 
 ## 通关思考题
 

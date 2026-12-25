@@ -8,13 +8,15 @@ from typing import Callable
 
 from z3 import BitVec, BitVecRef, Bool, BoolRef, Solver, ULE, ZeroExt, unsat
 
-import tasks
+import task_a
+import task_b
+import task_c
 
 MASK64 = (1 << 64) - 1
 
 
 def _check_a1() -> str:
-    result = tasks.task_a1_find_overflow()
+    result = task_a.task_a1_find_overflow()
     if not isinstance(result, dict):
         return "FAIL: expected dict with offset, length, buf_size"
     for key in ("offset", "length", "buf_size"):
@@ -38,7 +40,7 @@ def _check_a2() -> str:
     offset = BitVec("v_offset", 64)
     length = BitVec("v_length", 64)
     buf_size = BitVec("v_buf_size", 64)
-    out = tasks.task_a2_prove_safe_check(offset, length, buf_size)
+    out = task_a.task_a2_prove_safe_check(offset, length, buf_size)
     if not isinstance(out, tuple) or len(out) != 2:
         return "FAIL: expected tuple (safe_expr: BoolRef, verdict: str)"
     candidate, verdict = out
@@ -56,7 +58,7 @@ def _check_a2() -> str:
 
 
 def _check_b() -> str:
-    count = tasks.task_b_catch_middle_hole()
+    count = task_b.task_b_catch_middle_hole()
     if not isinstance(count, int) or isinstance(count, bool):
         return "FAIL: expected int counterexample"
     if not (0 <= count <= MASK64):
@@ -67,7 +69,7 @@ def _check_b() -> str:
 
 
 def _check_c1() -> str:
-    result = tasks.task_c1_find_signalfd_priority_diff()
+    result = task_c.task_c1_find_signalfd_priority_diff()
     if not isinstance(result, dict):
         return "FAIL: expected dict with fd_ok, ptr_ok, count"
     for key in ("fd_ok", "ptr_ok"):
@@ -84,8 +86,8 @@ def _check_c1() -> str:
     solver = Solver()
     solver.add(fd_ok == result["fd_ok"], ptr_ok == result["ptr_ok"], cnt == count)
     solver.add(
-        tasks.linux_signalfd_write(fd_ok, ptr_ok, cnt)
-        != tasks.target_signalfd_write(fd_ok, ptr_ok, cnt)
+        task_c.linux_signalfd_write(fd_ok, ptr_ok, cnt)
+        != task_c.target_signalfd_write(fd_ok, ptr_ok, cnt)
     )
     if solver.check() == unsat:
         return f"FAIL: {result} yields the same errno on Linux and target"
@@ -96,14 +98,14 @@ def _check_c2() -> str:
     fd_ok = Bool("v2_fd_ok")
     ptr_ok = Bool("v2_ptr_ok")
     cnt = BitVec("v2_count", 64)
-    out = tasks.task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, cnt)
+    out = task_c.task_c2_fix_and_prove_signalfd(fd_ok, ptr_ok, cnt)
     if not isinstance(out, tuple) or len(out) != 2:
         return "FAIL: expected tuple (fixed_expr: BitVecRef, verdict: str)"
     candidate, verdict = out
     if not isinstance(candidate, BitVecRef):
         return f"FAIL: expected BitVecRef as first tuple item, got {type(candidate).__name__}"
     solver = Solver()
-    solver.add(tasks.linux_signalfd_write(fd_ok, ptr_ok, cnt) != candidate)
+    solver.add(task_c.linux_signalfd_write(fd_ok, ptr_ok, cnt) != candidate)
     if solver.check() != unsat:
         model = solver.model()
         return f"FAIL: fixed_expr still differs from Linux on {model}"
