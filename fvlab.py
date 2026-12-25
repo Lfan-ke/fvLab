@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 
-LABS: list[dict[str, str]] = [
+LABS: list[dict[str, Any]] = [
     {
         "id": "01-smt",
         "dir": "labs/01-smt",
@@ -30,6 +32,20 @@ LABS: list[dict[str, str]] = [
             "`moon test` there, and inspect the generated Why3 .mlw file to "
             "preview Stage 07."
         ),
+        "edit_files": ["labs/01-smt/tasks.py"],
+        "readonly_files": [
+            "labs/01-smt/verify.py",
+            "labs/01-smt/mbt/lib.mbt",
+        ],
+        "targets": [
+            ("A1", "labs/01-smt/tasks.py", "task_a1_find_overflow"),
+            ("A2", "labs/01-smt/tasks.py", "safe_bounds_check"),
+            ("A2", "labs/01-smt/tasks.py", "task_a2_prove_safe_check"),
+            ("B", "labs/01-smt/tasks.py", "task_b_catch_middle_hole"),
+            ("C1", "labs/01-smt/tasks.py", "task_c1_find_signalfd_priority_diff"),
+            ("C2", "labs/01-smt/tasks.py", "fixed_signalfd_write"),
+            ("C2", "labs/01-smt/tasks.py", "task_c2_prove_fixed_signalfd_equiv"),
+        ],
     },
     {
         "id": "02-pbt",
@@ -229,6 +245,16 @@ def _is_01_smt_done() -> bool:
     return proc.returncode == 0
 
 
+def _find_def_line(path: Path, func_name: str) -> int | None:
+    if not path.exists():
+        return None
+    pattern = re.compile(rf"^def\s+{re.escape(func_name)}\s*\(")
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if pattern.match(line):
+            return lineno
+    return None
+
+
 def cmd_list(_args: argparse.Namespace) -> int:
     print("fvLab -- 10-Stage Progressive Formal Verification & Testing Curriculum")
     print("=" * 78)
@@ -241,7 +267,10 @@ def cmd_list(_args: argparse.Namespace) -> int:
             f"[{status:<6}] {item['id']:<10} | {item['tools']:<32} | {item['dimension']}"
         )
     print("-" * 78)
-    print("Next step: python fvlab.py intro 01-smt  |  python fvlab.py primer 01-smt  |  python fvlab.py check 01-smt")
+    print(
+        "Next step: python fvlab.py intro 01-smt  |  python fvlab.py primer 01-smt  "
+        "|  python fvlab.py task 01-smt  |  python fvlab.py check 01-smt"
+    )
     return 0
 
 
@@ -262,6 +291,9 @@ def cmd_intro(args: argparse.Namespace) -> int:
     guide = ROOT / item["dir"] / "guide.md"
     if guide.exists():
         print(f"  Guide     : {guide}")
+    for rel in item.get("edit_files", []):
+        print(f"  Edit file : {ROOT / rel}")
+    print(f"  Next step : python fvlab.py task {item['id']}")
     return 0
 
 
@@ -278,6 +310,10 @@ def cmd_primer(args: argparse.Namespace) -> int:
     text = primer.read_text(encoding="utf-8")
     if args.full:
         print(text)
+        print("-" * 78)
+        for rel in item.get("edit_files", []):
+            print(f"Edit file : {ROOT / rel}")
+        print(f"Next step : python fvlab.py task {lab_id}")
         return 0
     print(f"Primer for {lab_id}: {primer}")
     print("-" * 78)
@@ -289,7 +325,46 @@ def cmd_primer(args: argparse.Namespace) -> int:
         if not in_fence and line.startswith("#"):
             print(line)
     print("-" * 78)
-    print(f"Print full text: python fvlab.py primer {lab_id} --full")
+    for rel in item.get("edit_files", []):
+        print(f"Edit file : {ROOT / rel}")
+    print(f"Full text : python fvlab.py primer {lab_id} --full")
+    print(f"Next step : python fvlab.py task {lab_id}")
+    return 0
+
+
+def cmd_task(args: argparse.Namespace) -> int:
+    lab_id = args.lab or "01-smt"
+    item = LAB_BY_ID.get(lab_id)
+    if not item:
+        print(f"Unknown lab '{lab_id}'. Run `python fvlab.py list` to see valid IDs.")
+        return 2
+    guide = ROOT / item["dir"] / "guide.md"
+    if not guide.exists():
+        print(f"No task guide found yet for lab '{lab_id}' (expected at {guide}).")
+        return 2
+
+    print(f"Task sheet for {lab_id} [{item['status']}]")
+    print("=" * 78)
+    edit_files = item.get("edit_files", [])
+    if edit_files:
+        for rel in edit_files:
+            print(f"Edit file : {ROOT / rel}")
+    targets = item.get("targets", [])
+    if targets:
+        print("Target functions:")
+        for label, rel, func_name in targets:
+            lineno = _find_def_line(ROOT / rel, func_name)
+            loc = f"{rel}:{lineno}" if lineno is not None else rel
+            print(f"  {label:<3} {func_name:<38} -> {loc}")
+    readonly_files = item.get("readonly_files", [])
+    if readonly_files:
+        print("Read-only / observation files (do NOT edit):")
+        for rel in readonly_files:
+            print(f"  {ROOT / rel}")
+    print("=" * 78)
+    print(guide.read_text(encoding="utf-8"))
+    print("-" * 78)
+    print(f"Verify    : python fvlab.py check {lab_id}")
     return 0
 
 
@@ -379,6 +454,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the complete primer markdown instead of its outline.",
     )
     p_primer.set_defaults(func=cmd_primer)
+
+    p_task = sub.add_parser(
+        "task",
+        aliases=["guide"],
+        help="Show editable files, target function lines, and full task guide.",
+    )
+    p_task.add_argument("lab", nargs="?", default="01-smt", help="Default: 01-smt")
+    p_task.set_defaults(func=cmd_task)
 
     p_check = sub.add_parser("check", help="Run verification checks for a stage.")
     p_check.add_argument("lab", nargs="?", default="01-smt", help="Default: 01-smt")

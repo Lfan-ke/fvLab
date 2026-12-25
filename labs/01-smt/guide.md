@@ -2,6 +2,12 @@
 
 > 第一次接触 `Z3`、`sat`/`unsat` 或 `MoonBit` 契约语法？先读 [primer.md](primer.md)（含历史沿革、心智模型、API 速查、无剧透小例子与踩坑清单），也可在终端运行 `python fvlab.py primer 01-smt`。
 
+## 作答位置
+
+- **唯一需要修改的文件**：[tasks.py](tasks.py)（只需填写其中 7 个目标函数：`task_a1_find_overflow`、`safe_bounds_check`、`task_a2_prove_safe_check`、`task_b_catch_middle_hole`、`task_c1_find_signalfd_priority_diff`、`fixed_signalfd_write`、`task_c2_prove_fixed_signalfd_equiv`）。
+- **只读验收文件**：[verify.py](verify.py) —— 不要修改。
+- **只读对照引申**：[mbt/guide.md](mbt/guide.md) 所在的 `labs/01-smt/mbt/` —— 只需运行观察 `moon check`、`moon test` 与生成的 `.mlw`，无需改代码。
+
 本关不需要启动虚拟机，也不需要写任何单元测试。你将用 `Z3` 直接把三个底层操作系统问题写成数学公式，体验毫秒级找到精确反例，以及零次运行证透全部 $2^{64}$ 种输入。
 
 ## 开始之前先吃透三个直觉

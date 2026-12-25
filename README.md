@@ -17,6 +17,7 @@ python fvlab.py list
 python fvlab.py intro 01-smt
 python fvlab.py primer 01-smt
 python fvlab.py primer 01-smt --full
+python fvlab.py task 01-smt
 python fvlab.py hint 01-smt a1
 python fvlab.py hint 01-smt a1 --level 2
 python fvlab.py check 01-smt
