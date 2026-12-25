@@ -26,6 +26,45 @@ EINVAL = 22
 MAX_COPY_BYTES = 4096
 
 
+# --- Worked Examples (reference only, run with `uv run python tasks.py`) ---
+
+
+def example_0_find_sat() -> dict[str, int | bool]:
+    """Toy 8-bit example: find a counterexample where a + b exceeds 255 while flag is False."""
+    a = BitVec("ex_a", 8)
+    b = BitVec("ex_b", 8)
+    flag = Bool("ex_flag")
+
+    solver = Solver()
+    solver.add(Not(flag))
+    solver.add(ULE(a, BitVecVal(200, 8)))
+    solver.add(UGT(ZeroExt(1, a) + ZeroExt(1, b), 255))
+
+    assert solver.check() == sat
+    model = solver.model()
+    return {
+        "a": model[a].as_long(),
+        "b": model[b].as_long(),
+        "flag": is_true(model.evaluate(flag, model_completion=True)),
+    }
+
+
+def example_0_prove_unsat() -> str:
+    """Toy 64-bit example: prove x ^ x == 0 for all unsigned 64-bit values."""
+    x = BitVec("ex_x", 64)
+    lhs = x ^ x
+    rhs = BitVecVal(0, 64)
+
+    solver = Solver()
+    solver.add(lhs != rhs)
+    result = solver.check()
+    assert result == unsat
+    return str(result)
+
+
+# --- Tasks (edit only the 7 functions below) ---
+
+
 def task_a1_find_overflow() -> dict[str, int]:
     """Find a 64-bit unsigned triple where naive offset+length <= buf_size overflows.
 
@@ -125,3 +164,8 @@ def task_c2_prove_fixed_signalfd_equiv() -> str:
     Return str(solver.check()), which must be "unsat".
     """
     raise NotImplementedError("TODO: prove fixed_signalfd_write matches Linux and return str(solver.check())")
+
+
+if __name__ == "__main__":
+    print("example_0_find_sat()   ->", example_0_find_sat())
+    print("example_0_prove_unsat()->", example_0_prove_unsat())

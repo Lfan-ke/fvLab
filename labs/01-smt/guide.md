@@ -5,6 +5,7 @@
 ## 作答位置
 
 - **唯一需要修改的文件**：[tasks.py](tasks.py)（只需填写其中 7 个目标函数：`task_a1_find_overflow`、`safe_bounds_check`、`task_a2_prove_safe_check`、`task_b_catch_middle_hole`、`task_c1_find_signalfd_priority_diff`、`fixed_signalfd_write`、`task_c2_prove_fixed_signalfd_equiv`）。
+- **文件内自带可跑参考示例**：`tasks.py` 顶部内置了 `example_0_find_sat` 与 `example_0_prove_unsat` 两个无关玩具示例，动手前可在 `labs/01-smt` 下先跑 `uv run python tasks.py` 照猫画虎。
 - **只读验收文件**：[verify.py](verify.py) —— 不要修改。
 - **只读对照引申**：[mbt/guide.md](mbt/guide.md) 所在的 `labs/01-smt/mbt/` —— 只需运行观察 `moon check`、`moon test` 与生成的 `.mlw`，无需改代码。
 

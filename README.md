@@ -52,7 +52,7 @@ code "c:\Users\heke\AllProjects\RustProjects\KernTest\fvLab"
 
 1. 读该关的 `primer.md`（工具由来、历史沿革、现状定位、核心心智模型、基础语法速查与无剧透小例子）。
 2. 读该关的 `guide.md` 明确任务与验收判据。
-3. 动手完成题目，卡壳时依次看 `hint --level 1` 与 `--level 2`。
+3. 打开唯一作答文件，先看顶部内置的可运行参考示例（`example_0_*`），再按任务填写 TODO；卡壳时依次看 `hint --level 1` 与 `--level 2`。
 4. 运行 `python fvlab.py check <lab>` 验证全部检查通过。
 5. 以仓库局部预设身份 `Leo Cheng <leo-cheng@vip.qq.com>` 执行 `git commit -s -S` 并推送；若做完后忘记提交，可让伴学助手在核验通过后按同一身份代为补签提交并推送。
 
