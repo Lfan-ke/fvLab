@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "fvlab/smt"
+
+// Values
+pub const EBADF : Int32 = 9
+
+pub const EFAULT : Int32 = 14
+
+pub const EINVAL : Int32 = 22
+
+pub fn linux_signalfd_write(Bool, Bool, UInt64) -> Int32
+
+pub fn safe_bounds_check(UInt64, UInt64, UInt64) -> Bool
+
+pub fn target_signalfd_write(Bool, Bool, UInt64) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

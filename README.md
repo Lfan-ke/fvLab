@@ -1,40 +1,64 @@
 # fvLab
 
-面向系统底层与操作系统研究者的渐进式形式化验证实验仓。本仓以 `MoonBit`（`v1.0-rc3` / `moon prove`）、`Rust`（`Kani` / `Verus`）与 `Rattle`（`rattle` / `AnTT` / `x86-model`）为主实践载体，辅以 `Z3`、`Quint`/`TLA+` 与 `Lean 4` 补齐理论底座，从零基础出发，逐关推进至能够源码级剖析端到端机器码证明并支撑系统安全与兼容验证论文研究。
+面向系统底层与操作系统研究者的渐进式形式化验证与高保证测试实验仓。本仓以 `MoonBit v1.0-rc3`（`moon prove`）、`Rust` 生态（`Proptest`、`Bolero`、`Miri`、`Kani`、`Loom`、`MadSim`、`Stateright`、`Verus`）与 `Rattle` 为主实践载体，辅以 `Z3`、`Elle`、`TLA+`/`Apalache`/`Quint` 与 `Lean 4`，按十个阶段从入门直推至端到端机器码证明源码审计。
 
 ## 阅读入口
 
 - [第 0 讲：形式化验证全景总览与编译信任链](docs/intro.md) —— 为什么光推公式不跑测试就能确定正确、六大范式对照、从 `MoonBit` 引申的编译信任链比喻与核心概念字典
-- [七阶实验地图与通关判据](docs/roadmap.md) —— 每关的学习目标、靶标对象、变异抓鬼验收标准及与底层系统研究的衔接点
+- [工具全景图：十二个核心工具五维剖析](docs/landscape.md) —— 逐一拆解 `Z3`、`TLA+`、`Apalache`、`Stateright`、`Verus`、`Kani`、`Loom`、`Miri`、`Bolero`、`Proptest`、`MadSim`、`Elle` 与五个伴生工具
+- [十阶实验地图与通关判据](docs/roadmap.md) —— 每关的学习目标、靶标对象、变异抓鬼验收标准及对底层系统研究的直接反哺
+
+## 伴学运行器
+
+仓库根目录提供零第三方依赖的 Rustlings 风格命令行工具 `fvlab.py`，仅需 Python 3.11+ 标准库即可运行：
+
+```bash
+python fvlab.py list
+python fvlab.py intro 01-smt
+python fvlab.py hint 01-smt a1
+python fvlab.py hint 01-smt a1 --level 2
+python fvlab.py check 01-smt
+```
 
 ## 实验进度
 
-所有实验围绕统一的操作系统底层对象展开（整数回绕、`pipe` 环形缓冲、双锁死锁、契约擦除边界、依赖类型与 `Rattle` 机器码审计），后续关卡随通关节奏逐关解锁。
+所有实验围绕统一的操作系统底层对象展开（整数回绕、`pipe` 环形缓冲、原子并发与锁序、异步故障注入、契约擦除边界、依赖类型与 `Rattle` 机器码审计），后续关卡随通关节奏逐关解锁。
 
-| 关卡目录 | 核心范式 | 主用语言与工具 | 靶标问题 | 状态 |
-| :--: | :--: | :--: | :--: | :--: |
-| [labs/01-smt](labs/01-smt/guide.md) | SMT 位向量与反证法 | Python `uv` / `z3-solver` | 整数回绕、区间暗桩与 `signalfd` 优先序 | 已开放 |
-| `labs/02-bmc` | 有界模型检验 | Rust `Kani` / C `CBMC` | `pipe` 环形缓冲越界与回绕缺陷 | 待解锁 |
-| `labs/03-model` | 并发状态机模型检验 | `Quint` / `TLA+` | 双线程唤醒丢失与 AB-BA 死锁 | 待解锁 |
-| `labs/04-mbt` | 演绎契约与 `Why3` 拆解 | MoonBit `v1.0-rc3` `moon prove` | 契约证明、`.mlw` 中间式与后端擦除边界 | 待解锁 |
-| `labs/05-verus` | 无界霍尔逻辑与 Ghost | Rust `Verus` | 二分查找与无界 `RingBuf` 证明 | 待解锁 |
-| `labs/06-lean` | 依赖类型与定理证明 | `Lean 4` | `Vec α n`、归纳证明与迷你语义保持编译器 | 待解锁 |
-| `labs/07-rattle` | 端到端机器码验证 | `anthropics/rattle` | `#[total]` 反汇编、`MIR`、`AnTT`、`x86-model` 与 `zlib` 审计 | 待解锁 |
+| 关卡目录 | 主用工具 | 核心维度 | 状态 |
+| :--: | :--: | :--: | :--: |
+| [labs/01-smt](labs/01-smt/guide.md) | `Z3` + [MoonBit `v1.0-rc3` 引申](labs/01-smt/mbt/guide.md) | SMT 位向量反证与契约初探 | 已开放 |
+| `labs/02-pbt` | `Proptest` + `Bolero` + `Miri` | 随机性质、统一 harness 与 UB 解释 | 待解锁 |
+| `labs/03-bmc` | `Kani` + `CBMC` | 位精确有界模型检验 | 待解锁 |
+| `labs/04-conc` | `Loom` + `Elle` | 原子内存序交错与黑盒历史检测 | 待解锁 |
+| `labs/05-dst` | `MadSim` | 确定性离散事件仿真与故障注入 | 待解锁 |
+| `labs/06-model` | `TLA+` + `Apalache` + `Quint` + `Stateright` | 抽象协议与 Rust 状态机模型检验 | 待解锁 |
+| `labs/07-mbt` | `MoonBit v1.0-rc3` `moon prove` | `Why3` `.mlw` 拆解与证明擦除边界 | 待解锁 |
+| `labs/08-verus` | `Verus` | 无界霍尔逻辑与 Ghost 状态 | 待解锁 |
+| `labs/09-lean` | `Lean 4` | 依赖类型与迷你语义保持编译器 | 待解锁 |
+| `labs/10-rattle` | `anthropics/rattle` | `MIR`、`AnTT`、O3 后端与 `zlib` 四连审计 | 待解锁 |
 
-## 打卡与双签提交规范
+## VS Code 配对学习与双签规范
+
+本机可直接用 VS Code 打开本仓边改题边跑检查：
+
+```powershell
+code "c:\Users\heke\AllProjects\RustProjects\KernTest\fvLab"
+```
 
 本仓使用两套独立提交身份区分脚手架与个人通关实验，均指向同一 GitHub 账户，并强制使用 `git commit -s -S` 签名留痕：
 
 - 引导文档与关卡脚手架：`Haxxor Bunny <chengkelfan@qq.com>`
 - 个人实验通关与思考记录：本仓已预设局部身份 `Leo Cheng <leo-cheng@vip.qq.com>`
 
-通关单关后的标准打卡流程：
+通关第一关后的标准打卡流程：
 
 ```bash
 cd labs/01-smt
 uv sync
 uv run python verify.py
-git add tasks.py
+cd ../..
+python fvlab.py check 01-smt
+git add labs/01-smt/tasks.py
 git commit -s -S -m "lab(smt): solve overflow, middle hole, and signalfd priority tasks."
 git push
 ```

@@ -64,3 +64,7 @@ uv run python verify.py
 1. 把 `task_a1_find_overflow()` 的 `ULE` 误写成 Python 原生 `<=` 会得到什么完全不同的反例？
 2. 为什么我们在任务丙里可以把“用户指针是否合法”和“fd 是否有效”抽象成布尔符号，而不用真的去建模整个虚拟内存页表？
 3. 如果代码里出现一个循环次数未知的 `while` 循环，直接手写 Z3 公式会遇到什么麻烦？这恰恰是下一关要引入的工具要解决的问题。
+
+## 原生语言引申——MoonBit 契约对照
+
+完成上面的 `Z3` 任务后，可顺手打开 [mbt/guide.md](mbt/guide.md)，用本机 `MoonBit v1.0-rc3` 对照查看同一对 `safe_bounds_check` 与 `signalfd` 优先序写法在 `where { proof_require, proof_ensure }` 与生成 `.mlw` 中的形态，提前建立“手写 SMT 公式”与“源码内嵌契约”的直观桥梁。

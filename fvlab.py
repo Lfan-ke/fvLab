@@ -1,0 +1,367 @@
+"""Zero-dependency Rustlings-style CLI runner for fvLab."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+LABS: list[dict[str, str]] = [
+    {
+        "id": "01-smt",
+        "dir": "labs/01-smt",
+        "tools": "Z3 + MoonBit v1.0-rc3",
+        "dimension": "SMT bit-vector refutation & contract preview",
+        "status": "OPEN",
+        "prev": "Stage 0 (docs/intro.md & docs/landscape.md)",
+        "goal": (
+            "Use Z3 bit-vectors to catch 64-bit unsigned overflow, an interior "
+            "hole hidden behind clean boundary values, and the signalfd write "
+            "errno-priority mismatch without running a single kernel VM. "
+            "Compare with idiomatic MoonBit v1.0-rc3 contracts in labs/01-smt/mbt/."
+        ),
+        "mbt_note": (
+            "MoonBit extension lives in labs/01-smt/mbt/. Run `moon check` and "
+            "`moon test` there, and inspect the generated Why3 .mlw file to "
+            "preview Stage 07."
+        ),
+    },
+    {
+        "id": "02-pbt",
+        "dir": "labs/02-pbt",
+        "tools": "Proptest + Bolero + Miri",
+        "dimension": "Property-based testing, unified harness & UB interpreter",
+        "status": "LOCKED",
+        "prev": "01-smt (manual SMT formulas do not scale to complex parsers)",
+        "goal": (
+            "Generate structured inputs with shrinking (Proptest), write one "
+            "portable harness (Bolero), and catch concrete unsafe Rust UB (Miri)."
+        ),
+        "mbt_note": "No MoonBit task assigned yet; focuses on Rust MIR safety.",
+    },
+    {
+        "id": "03-bmc",
+        "dir": "labs/03-bmc",
+        "tools": "Kani + CBMC",
+        "dimension": "Bit-precise bounded model checking",
+        "status": "LOCKED",
+        "prev": "02-pbt (random sampling still misses rare deep branches)",
+        "goal": (
+            "Feed C and Rust pipe ring-buffer code directly into bounded model "
+            "checkers and observe both automatic counterexamples and unwinding "
+            "depth false-greens."
+        ),
+        "mbt_note": "Compares C/Rust bounded unwinding against MoonBit contracts.",
+    },
+    {
+        "id": "04-conc",
+        "dir": "labs/04-conc",
+        "tools": "Loom + Elle",
+        "dimension": "Atomic memory-order interleavings & black-box history checks",
+        "status": "LOCKED",
+        "prev": "03-bmc (single-threaded BMC misses concurrent reorderings)",
+        "goal": (
+            "Exhaust C11 memory-order interleavings on small atomics (Loom) and "
+            "detect anomalies solely from concurrent execution traces (Elle)."
+        ),
+        "mbt_note": "Focuses on concurrent observability beyond single-thread proofs.",
+    },
+    {
+        "id": "05-dst",
+        "dir": "labs/05-dst",
+        "tools": "MadSim",
+        "dimension": "Deterministic simulation testing & fault injection",
+        "status": "LOCKED",
+        "prev": "04-conc (real async networks & timers are non-deterministic)",
+        "goal": (
+            "Control scheduling, clock, drops, and partitions behind a single "
+            "integer seed so elusive async bugs replay identically every run."
+        ),
+        "mbt_note": "Complements formal proofs with deterministic system simulation.",
+    },
+    {
+        "id": "06-model",
+        "dir": "labs/06-model",
+        "tools": "TLA+ + Apalache + Quint + Stateright",
+        "dimension": "Abstract protocol & Rust state-machine model checking",
+        "status": "LOCKED",
+        "prev": "05-dst (single seeds cannot prove absence of protocol deadlocks)",
+        "goal": (
+            "Compare explicit state enumeration (TLC, Stateright) against SMT "
+            "symbolic checking (Apalache) on lost wakeups and lock-order deadlocks."
+        ),
+        "mbt_note": "Contrasts model-level invariants with code-level contracts.",
+    },
+    {
+        "id": "07-mbt",
+        "dir": "labs/07-mbt",
+        "tools": "MoonBit v1.0-rc3 (moon prove)",
+        "dimension": "Deductive contracts, Why3 .mlw & proof-erasure gap",
+        "status": "LOCKED",
+        "prev": "06-model (models drift away from actual compiled code)",
+        "goal": (
+            "Run full `moon prove` in WSL Ubuntu-26.04, read emitted Why3 .mlw "
+            "verification conditions, and inspect the gap before unverified moonc."
+        ),
+        "mbt_note": "Primary MoonBit v1.0-rc3 deep-dive stage.",
+    },
+    {
+        "id": "08-verus",
+        "dir": "labs/08-verus",
+        "tools": "Verus",
+        "dimension": "Unbounded Hoare logic, Ghost state & frame conditions",
+        "status": "LOCKED",
+        "prev": "07-mbt (same proof-erasure architecture, now in Rust)",
+        "goal": (
+            "Prove unbounded binary search and ring buffers in Rust using "
+            "invariants, decreases measures, ghost sequences, and frame discipline."
+        ),
+        "mbt_note": "Maps directly from MoonBit `where` clauses to Rust Verus.",
+    },
+    {
+        "id": "09-lean",
+        "dir": "labs/09-lean",
+        "tools": "Lean 4",
+        "dimension": "Dependent types & mini semantics-preserving compiler",
+        "status": "LOCKED",
+        "prev": "08-verus (SMT automation cannot easily express compiler proofs)",
+        "goal": (
+            "Build Vec a n and a tiny constant-folding compiler proved to "
+            "preserve evaluation semantics via Curry-Howard."
+        ),
+        "mbt_note": "Prepares directly for Rattle's dependent-type proof kernel.",
+    },
+    {
+        "id": "10-rattle",
+        "dir": "labs/10-rattle",
+        "tools": "anthropics/rattle",
+        "dimension": "End-to-end verified MIR, AnTT, O3 backend & x86-model",
+        "status": "LOCKED",
+        "prev": "09-lean (source-level proofs still trust unverified backends)",
+        "goal": (
+            "Audit Rattle in four parts: Vec::at disassembly, MIR semantics, "
+            "AnTT kernel, and self-verified O3 backend plus zlib asm fn TCB."
+        ),
+        "mbt_note": "Closes the blueprint-vs-construction gap highlighted in 01 & 07.",
+    },
+]
+
+LAB_BY_ID = {item["id"]: item for item in LABS}
+
+HINTS: dict[str, dict[str, tuple[str, str]]] = {
+    "01-smt": {
+        "a1": (
+            "Create three 64-bit BitVec variables (`offset`, `length`, `buf_size`) "
+            "and compare 64-bit `offset + length` against the 65-bit sum via "
+            "`ZeroExt(1, ...)`.",
+            "Remember Z3's `<=` on BitVec is SIGNED. Add `ULE(offset, buf_size)`, "
+            "`ULE(length, buf_size)`, `ULE(offset + length, buf_size)`, and "
+            "`UGT(ZeroExt(1, offset) + ZeroExt(1, length), ZeroExt(1, buf_size))`, "
+            "then call `s.check() == sat` and read `s.model()[var].as_long()`.",
+        ),
+        "a2": (
+            "Rewrite `offset + length <= buf_size` without performing any addition "
+            "that can wrap modulo 2^64.",
+            "First check `ULE(length, buf_size)` so subtraction cannot underflow, "
+            "then combine with `ULE(offset, buf_size - length)` using `And(...)`. "
+            "In `task_a2_prove_safe_check()`, negate equivalence with the 65-bit "
+            "`ULE(ZeroExt(1, o) + ZeroExt(1, l), ZeroExt(1, s))` and return `str(s.check())`.",
+        ),
+        "b": (
+            "Ask Z3 for a single 64-bit `BitVec('count', 64)` where `ref_check(c)` "
+            "and `buggy_check(c)` disagree.",
+            "Add `s.add(ref_check(c) != buggy_check(c))`, assert `s.check() == sat`, "
+            "and return `s.model()[c].as_long()`.",
+        ),
+        "c1": (
+            "Create `Bool('fd_ok')`, `Bool('ptr_ok')`, and `BitVec('count', 64)`, "
+            "then ask Z3 when `linux_signalfd_write` differs from `target_signalfd_write`.",
+            "After `s.check() == sat`, use `is_true(m.evaluate(fd_ok, model_completion=True))` "
+            "(or `bool(m[fd_ok])`) so Python gets real `bool` values alongside `int` count.",
+        ),
+        "c2": (
+            "Compare `fixed_signalfd_write` against `linux_signalfd_write`: on a "
+            "non-writable signalfd, which check must run before inspecting `ptr_ok`?",
+            "Fix `fixed_signalfd_write` to match Linux's fd-first `-EINVAL` behavior "
+            "(removing the premature `ptr_ok` branch), then prove `fixed != linux` is "
+            "`unsat` for symbolic `(fd_ok, ptr_ok, count)`.",
+        ),
+        "mbt": (
+            "Open `labs/01-smt/mbt/lib.mbt` and compare its `where { proof_require, proof_ensure }` "
+            "contract against `safe_bounds_check` in `tasks.py`.",
+            "Run `moon check` and `moon test` inside `labs/01-smt/mbt/`. Note that "
+            "`moon 0.1.20261218` requires `moon.mod` (not `moon.mod.json`), and on "
+            "Windows `moon prove` hits a known `\\\\?` path bug inside Why3 after "
+            "generating `_build/verif/*.mlw`.",
+        ),
+    }
+}
+
+
+def _find_uv() -> str | None:
+    return shutil.which("uv")
+
+
+def _find_moon() -> str | None:
+    return shutil.which("moon")
+
+
+def _is_01_smt_done() -> bool:
+    verify_py = ROOT / "labs" / "01-smt" / "verify.py"
+    if not verify_py.exists():
+        return False
+    uv = _find_uv()
+    if not uv:
+        return False
+    proc = subprocess.run(
+        [uv, "run", "--offline", "python", "verify.py"],
+        cwd=verify_py.parent,
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def cmd_list(_args: argparse.Namespace) -> int:
+    print("fvLab -- 10-Stage Progressive Formal Verification & Testing Curriculum")
+    print("=" * 78)
+    smt_done = _is_01_smt_done()
+    for item in LABS:
+        status = item["status"]
+        if item["id"] == "01-smt" and smt_done:
+            status = "DONE"
+        print(
+            f"[{status:<6}] {item['id']:<10} | {item['tools']:<32} | {item['dimension']}"
+        )
+    print("-" * 78)
+    print("Next step: python fvlab.py intro 01-smt  |  python fvlab.py check 01-smt")
+    return 0
+
+
+def cmd_intro(args: argparse.Namespace) -> int:
+    item = LAB_BY_ID.get(args.lab)
+    if not item:
+        print(f"Unknown lab '{args.lab}'. Run `python fvlab.py list` to see valid IDs.")
+        return 2
+    print(f"Lab {item['id']} [{item['status']}]")
+    print(f"  Tools     : {item['tools']}")
+    print(f"  Dimension : {item['dimension']}")
+    print(f"  From prev : {item['prev']}")
+    print(f"  Goal      : {item['goal']}")
+    print(f"  MoonBit   : {item['mbt_note']}")
+    guide = ROOT / item["dir"] / "guide.md"
+    if guide.exists():
+        print(f"  Guide     : {guide}")
+    return 0
+
+
+def _check_01_smt() -> int:
+    lab_dir = ROOT / "labs" / "01-smt"
+    uv = _find_uv()
+    if not uv:
+        print("Error: `uv` not found on PATH. Install uv or run inside labs/01-smt/.venv.")
+        return 2
+
+    print("=== [1/2] Python Z3 tasks (labs/01-smt/verify.py) ===", flush=True)
+    proc = subprocess.run([uv, "run", "python", "verify.py"], cwd=lab_dir)
+    z3_rc = proc.returncode
+
+    mbt_dir = lab_dir / "mbt"
+    mbt_rc = 0
+    if mbt_dir.exists():
+        print("\n=== [2/2] MoonBit v1.0-rc3 extension (labs/01-smt/mbt) ===", flush=True)
+        moon = _find_moon()
+        if not moon:
+            print("[SKIP] `moon` not found on PATH.")
+        else:
+            chk = subprocess.run([moon, "check"], cwd=mbt_dir)
+            tst = subprocess.run([moon, "test"], cwd=mbt_dir)
+            mbt_rc = 0 if (chk.returncode == 0 and tst.returncode == 0) else 1
+
+            venv_z3 = lab_dir / ".venv" / "bin" / "z3.exe"
+            if os.name == "nt" and venv_z3.exists():
+                print(
+                    "[INFO] Windows moon 0.1.20261218 `moon prove` generates Why3 .mlw "
+                    "files but hits an upstream Why3 `\\\\?` path bug. See labs/01-smt/mbt/guide.md."
+                )
+
+    return 0 if (z3_rc == 0 and mbt_rc == 0) else 1
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    lab_id = args.lab or "01-smt"
+    if lab_id == "01-smt":
+        return _check_01_smt()
+    if lab_id in LAB_BY_ID:
+        print(f"Lab '{lab_id}' is currently [LOCKED]. Finish 01-smt first.")
+        return 2
+    print(f"Unknown lab '{lab_id}'. Run `python fvlab.py list` to see valid IDs.")
+    return 2
+
+
+def cmd_hint(args: argparse.Namespace) -> int:
+    lab_hints = HINTS.get(args.lab)
+    if not lab_hints:
+        print(f"No hints registered for lab '{args.lab}'.")
+        return 2
+    task_key = args.task.lower()
+    pair = lab_hints.get(task_key)
+    if not pair:
+        valid = ", ".join(sorted(lab_hints))
+        print(f"Unknown task '{args.task}' for lab '{args.lab}'. Valid tasks: {valid}")
+        return 2
+    level = args.level
+    idx = 0 if level == 1 else 1
+    print(f"Hint [{args.lab} / {task_key}] (level {level}/2):")
+    print(f"  {pair[idx]}")
+    if level == 1:
+        print(f"Need more? Run: python fvlab.py hint {args.lab} {task_key} --level 2")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="fvlab",
+        description="Progressive formal verification & testing lab runner.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List all 10 stages and current status.")
+    p_list.set_defaults(func=cmd_list)
+
+    p_intro = sub.add_parser("intro", help="Show stage goal, link, and MoonBit note.")
+    p_intro.add_argument("lab", help="Stage ID, e.g. 01-smt")
+    p_intro.set_defaults(func=cmd_intro)
+
+    p_check = sub.add_parser("check", help="Run verification checks for a stage.")
+    p_check.add_argument("lab", nargs="?", default="01-smt", help="Default: 01-smt")
+    p_check.set_defaults(func=cmd_check)
+
+    p_hint = sub.add_parser("hint", help="Show tiered hint for a task.")
+    p_hint.add_argument("lab", help="Stage ID, e.g. 01-smt")
+    p_hint.add_argument("task", help="Task ID, e.g. a1, a2, b, c1, c2, mbt")
+    p_hint.add_argument(
+        "--level",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="Hint depth: 1 (nudge) or 2 (concrete API guidance).",
+    )
+    p_hint.set_defaults(func=cmd_hint)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
