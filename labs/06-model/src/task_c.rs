@@ -3,6 +3,11 @@
 //!
 //! Leo Note：本阶的模型检验并非把完整生产源码自动编译为状态机，而是先做抽象简化建模（浓缩为纯状态转移），
 //! 再交由框架执行 BFS 全可达状态检索（区别于 Kani/Loom/MadSim 靠条件编译零侵入直测生产代码）；其中 C 聚焦单节点内部事件交错。
+//!
+//! HB Hint（问答留存——为什么 Stateright 必须简化建模，做不到条件编译零侵入直啃野生生产代码？）：
+//! - 显式状态枚举（BFS）有一条铁血物理约束：系统状态必须实现 `Clone + Eq + Hash`，每走一步都要克隆快照并算哈希塞进全局表判重；
+//! - 假如把真实生产环境的 4KB 页缓冲区 `[u8; 4096]` 原样塞进状态结构体，光一页数据的可能状态数就是 $2^{32768}$，BFS 当场爆内存；
+//!   因此必须像本文件这样把 4KB 页数据抽象坍缩为 1 个 `u8` 版本号 `mem_ver`，用 Rust 语法写高浓缩协议沙盘。
 
 use crate::specs::{CacheOp, PageCacheModel, PageCacheState};
 #[allow(unused_imports)]
@@ -45,6 +50,12 @@ pub fn apply_cache_op(last: &PageCacheState, op: CacheOp) -> PageCacheState {
                     // BUG: 未核对刷盘期间 `next.mem_ver` 是否已被后续 `UserWrite` 推进！
                     // next.dirty = false;
                     next.dirty = next.mem_ver != flushed_ver;
+
+                    // ===== HB 01 BEGIN =====
+                    // HB Hint（以状态不变量直接定义脏位——“只要磁盘已落盘版本落后于内存版本即必为脏”）：
+                    // 不依赖局部临时变量比较，直接用全局单调关系 `next.disk_ver < next.mem_ver` 派生 `dirty`，从根源上杜绝漏清或误清。
+                    // next.dirty = next.disk_ver < next.mem_ver;
+                    // ===== HB 01 END =====
                 }
             }
         }
@@ -53,6 +64,34 @@ pub fn apply_cache_op(last: &PageCacheState, op: CacheOp) -> PageCacheState {
         }
     }
     next
+
+    // ===== HB 02 BEGIN =====
+    // HB Hint（零可变状态的纯函数式结构体更新写法——与 TLA+ `next_state` 数学映射一一对应）：
+    // match op {
+    //     CacheOp::UserWrite => PageCacheState {
+    //         mem_ver: last.mem_ver + 1,
+    //         dirty: true,
+    //         ..*last
+    //     },
+    //     CacheOp::FlushBegin => PageCacheState {
+    //         inflight: Some(last.mem_ver),
+    //         ..*last
+    //     },
+    //     CacheOp::FlushComplete => match last.inflight {
+    //         Some(flushed_ver) => PageCacheState {
+    //             disk_ver: flushed_ver,
+    //             inflight: None,
+    //             dirty: if cfg!(fvlab_mutant) { false } else { last.mem_ver != flushed_ver },
+    //             ..*last
+    //         },
+    //         None => last.clone(),
+    //     },
+    //     CacheOp::FsyncReturnOk => PageCacheState {
+    //         fsynced_ver: last.mem_ver,
+    //         ..*last
+    //     },
+    // }
+    // ===== HB 02 END =====
 }
 
 /// C2: 编写 `Stateright` 广度优先（BFS）全状态空间检验函数，并返回穷举到的唯一可达状态总数。
@@ -68,6 +107,18 @@ pub fn check_page_cache_fsync_safety() -> usize {
     let checker = _model.checker().spawn_bfs().join();
     checker.assert_properties();
     checker.unique_state_count()
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（开启多线程并行 BFS——Stateright 底层基于无锁分片 `DashMap` 判重，面对十万级状态空间可吃满多核线性加速）：
+    // 注意 BFS 保证抓到的反例路径一定是最短步数（Shortest Path），而 `spawn_dfs()` 虽省队列内存但找到的反例往往绕远路。
+    // let checker = PageCacheModel { max_writes: 3 }
+    //     .checker()
+    //     .threads(2)
+    //     .spawn_bfs()
+    //     .join();
+    // checker.assert_properties();
+    // checker.unique_state_count()
+    // ===== HB 01 END =====
 }
 
 #[cfg(test)]
