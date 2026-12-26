@@ -1,5 +1,11 @@
 //! 任务 C：使用 `Runtime::check_determinism` 根除宿主非确定性泄漏，并在节点 `kill` + `restart` 断电故障下实现 WAL 恢复。
 //! 本文件需完成：deterministic_batch_plan（C1）、wal_handle_and_recover（C2）。
+//!
+//! HB Hint（平行故障宇宙的采样本质与第五阶通向第六阶的分水岭）：
+//! - `MadSim` 的精髓是“把不可控的异步调度、时钟、丢包与断电全部坍缩为受单个 `seed: u64` 支配的确定性函数”，
+//!   从而能在亚毫秒内精确走完一幕混沌剧本、并在报错时凭一个数字 100% 复现现场；
+//! - 但诚如你所洞见：扫种子本质仍是**在无限（或天文数字级）交错空间里做有限点采样**，不可能靠 `for seed in -inf..inf`
+//!   代替数学全称推理。想要在协议层彻底封死死锁与脑裂，就必须跨入下一阶的状态机模型检验（穷举状态转移图）与演绎归纳证明。
 
 #[allow(unused_imports)]
 use std::collections::{BTreeMap, HashMap};
@@ -45,6 +51,29 @@ pub fn deterministic_batch_plan(targets: &[(u32, u64)], base_ms: u64) -> Vec<(u3
         out.push((node_id, base_ms + weight * 5 + jitter));
     }
     out
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（`FromIterator` 流式归并：标准库 `collect::<BTreeMap<_, _>>()` 保证后出现的同键自动覆盖旧值，并按 `Ord` 升序产出）：
+    // targets
+    //     .iter()
+    //     .copied()
+    //     .collect::<BTreeMap<u32, u64>>()
+    //     .into_iter()
+    //     .map(|(node_id, weight)| (node_id, base_ms + weight * 5 + rand_below(10)))
+    //     .collect()
+    // ===== HB 01 END =====
+
+    // ===== HB 02 BEGIN =====
+    // HB Hint（零树节点分配的原地 `Vec` 逆序去重写法——适合 `no_std` 内核或固定缓冲热路径）：
+    // 逆序扫描输入后按 `node_id` 稳定排序（使同一 `node_id` 的最后一次赋值排在同组最前），再 `dedup_by_key` 一次压平。
+    // let mut deduped: Vec<(u32, u64)> = targets.iter().rev().copied().collect();
+    // deduped.sort_by_key(|&(node_id, _)| node_id);
+    // deduped.dedup_by_key(|&mut (node_id, _)| node_id);
+    // for (_, slot) in &mut deduped {
+    //     *slot = base_ms + (*slot) * 5 + rand_below(10);
+    // }
+    // deduped
+    // ===== HB 02 END =====
 }
 
 /// C2: 修复节点硬断电（`Handle::kill` + `Handle::restart`）下的预写日志（WAL）恢复与落盘顺序。
@@ -77,4 +106,18 @@ pub fn wal_handle_and_recover(
         mem_state.kv.insert(key, val);
     }
     mem_state.kv.clone()
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（`core::mem::replace` 单次翻转恢复标志 + `extend` 批量回放）：
+    // 注意上方 `init` 断电重启机制：`Handle::kill` 会将节点全部协程与 `VolatileNodeMem` 销毁，
+    // `Handle::restart` 重新调用 `NodeBuilder::init` 闭包创建全新的 `recovered == false` 实例，故先落 WAL 再写内存是持久化的唯一铁律。
+    // if !core::mem::replace(&mut mem_state.recovered, true) {
+    //     mem_state.kv.extend(wal.replay_entries());
+    // }
+    // if let Some((key, val)) = incoming {
+    //     wal.append(key, val);
+    //     mem_state.kv.insert(key, val);
+    // }
+    // mem_state.kv.clone()
+    // ===== HB 01 END =====
 }

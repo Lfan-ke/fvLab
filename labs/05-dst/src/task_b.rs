@@ -33,6 +33,18 @@ pub fn storage_accept_fenced_write(
         store.max_epoch = epoch;
         store.value = value;
         (true, store.max_epoch, store.value)
+
+        // ===== HB 01 BEGIN =====
+        // HB Hint（用 `cmp::Ordering` 显式区分“纪元晋升 / 同纪元续写 / 过期僵尸写”三态，便于内核或存储层挂载审计计数）：
+        // match epoch.cmp(&store.max_epoch) {
+        //     std::cmp::Ordering::Less => (false, store.max_epoch, store.value),
+        //     std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
+        //         store.max_epoch = epoch;
+        //         store.value = value;
+        //         (true, store.max_epoch, store.value)
+        //     }
+        // }
+        // ===== HB 01 END =====
     }
 }
 
@@ -98,5 +110,42 @@ mod proofs {
             assert_eq!(guard.max_epoch, 2);
             assert_eq!(guard.value, 200);
         });
+
+        // ===== HB 01 BEGIN =====
+        // HB Hint（单向非对称黑洞 `clog_link`——模拟现实机房最阴险的“半双工断流”）：
+        // `clog_node` 是整台机器拔网线，而 `clog_link(old_leader.id(), store_node.id())` 只掐断“旧主 -> 存储”单向去程链路
+        // （回程甚至其他节点心跳仍通，最容易诱发旧主自以为还活着而持续重发僵尸写）。
+        // let mut rt = Runtime::with_seed_and_config(7, Config::default());
+        // rt.set_time_limit(Duration::from_secs(30));
+        // rt.block_on(async {
+        //     let store_addr: SocketAddr = "10.0.2.10:9001".parse().unwrap();
+        //     let old_addr: SocketAddr = "10.0.2.11:9001".parse().unwrap();
+        //     let new_addr: SocketAddr = "10.0.2.12:9001".parse().unwrap();
+        //     let state = Arc::new(Mutex::new(FencedStore::new()));
+        //     let store_node = spawn_storage_node(store_addr, state.clone());
+        //     let h = Handle::current();
+        //     let old_leader = h.create_node().ip(old_addr.ip()).build();
+        //     let new_leader = h.create_node().ip(new_addr.ip()).build();
+        //     sleep(Duration::from_millis(5)).await;
+        //     NetSim::current().clog_link(old_leader.id(), store_node.id());
+        //     let old_task = old_leader.spawn(async move {
+        //         let ep = Endpoint::bind(old_addr).await.unwrap();
+        //         send_fenced_write(&ep, store_addr, 1, 100).await
+        //     });
+        //     sleep(Duration::from_millis(100)).await;
+        //     let new_res = new_leader
+        //         .spawn(async move {
+        //             let ep = Endpoint::bind(new_addr).await.unwrap();
+        //             send_fenced_write(&ep, store_addr, 2, 200).await
+        //         })
+        //         .await
+        //         .unwrap();
+        //     assert_eq!(new_res, (true, 2, 200));
+        //     NetSim::current().unclog_link(old_leader.id(), store_node.id());
+        //     let old_res = old_task.await.unwrap();
+        //     assert_eq!(old_res, (false, 2, 200));
+        //     assert_eq!(*state.lock().unwrap(), FencedStore { max_epoch: 2, value: 200 });
+        // });
+        // ===== HB 01 END =====
     }
 }

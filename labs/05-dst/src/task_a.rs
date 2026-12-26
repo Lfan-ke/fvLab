@@ -62,6 +62,85 @@ pub async fn client_call_with_retry(
     }
 
     None
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（同窗口同时滤除迟到旧 ACK 与损坏残帧，避免 `?` 提前跳出白白消耗重传名额）：
+    // 上方写法中 `decode_add_ack(&buf[..n])?` 若撞上链路上的半截损坏包会返回 `None` 结束当前轮并立刻触发重发；
+    // 改用 `if let Some(...)` 可把畸形噪声帧与旧序号帧一并在同轮 `rto` 窗口内静默丢弃。
+    // let pkt = encode_add_req(req_id, delta);
+    // let mut buf = [0u8; 32];
+    // for _ in 0..max_attempts {
+    //     ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
+    //     let wait_valid = async {
+    //         loop {
+    //             let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;
+    //             if let Some((ack_id, total)) = decode_add_ack(&buf[..n])
+    //                 && ack_id == req_id
+    //             {
+    //                 return Some(total);
+    //             }
+    //         }
+    //     };
+    //     if let Ok(Some(total)) = timeout(rto, wait_valid).await {
+    //         return Some(total);
+    //     }
+    // }
+    // None
+    // ===== HB 01 END =====
+
+    // ===== HB 02 BEGIN =====
+    // HB Hint（显式截止时刻 Deadline 扣减剩余窗口——与内核 `poll`/`epoll_wait` 被伪唤醒后重算剩余 `timeout` 同构）：
+    // 不嵌套内层 `async` 块，而是用虚拟时钟 `Instant::now() + rto` 锁定本轮截止点，收到旧包后只等待 `deadline - now` 剩余时长。
+    // let pkt = encode_add_req(req_id, delta);
+    // let mut buf = [0u8; 32];
+    // for _ in 0..max_attempts {
+    //     ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
+    //     let deadline = crate::specs::sim::Instant::now() + rto;
+    //     loop {
+    //         let rem = deadline.saturating_duration_since(crate::specs::sim::Instant::now());
+    //         if rem.is_zero() {
+    //             break;
+    //         }
+    //         let Ok( io_res ) = timeout(rem, ep.recv_from(RPC_TAG, &mut buf)).await else {
+    //             break;
+    //         };
+    //         let (n, _) = io_res.ok()?;
+    //         if let Some((ack_id, total)) = decode_add_ack(&buf[..n])
+    //             && ack_id == req_id
+    //         {
+    //             return Some(total);
+    //         }
+    //     }
+    // }
+    // None
+    // ===== HB 02 END =====
+
+    // ===== HB 03 BEGIN =====
+    // HB Hint（确定性有界退避 + 受控随机抖动 Backoff with Jitter）：
+    // 真实分布式存储与内核网络栈为防分区恢复瞬间所有客户端同拍重发引发“惊群共振”，会在基础 `rto` 上叠加受 `seed` 控制的微小抖动。
+    // let pkt = encode_add_req(req_id, delta);
+    // let mut buf = [0u8; 32];
+    // for attempt in 0..max_attempts {
+    //     ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
+    //     let jitter_ms = crate::specs::sim::rand_below(8);
+    //     let step_rto = rto + Duration::from_millis(((attempt.min(3) as u64) * 10) + jitter_ms);
+    //     if let Ok(Some(total)) = timeout(step_rto, async {
+    //         loop {
+    //             let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;
+    //             if let Some((ack_id, total)) = decode_add_ack(&buf[..n])
+    //                 && ack_id == req_id
+    //             {
+    //                 return Some(total);
+    //             }
+    //         }
+    //     })
+    //     .await
+    //     {
+    //         return Some(total);
+    //     }
+    // }
+    // None
+    // ===== HB 03 END =====
 }
 
 /// A2: 实现服务端幂等累加——防止“请求已执行、回程 ACK 丢包”触发的客户端重传重复扣款。
@@ -90,6 +169,15 @@ pub fn server_apply_idempotent(state: &mut DedupServerState, req_id: u64, delta:
         state.total += delta;
         state.seen.insert(req_id, state.total);
         state.total
+
+        // ===== HB 01 BEGIN =====
+        // HB Hint（`BTreeMap::entry` 单次树查找零二次遍历）：
+        // `get` + `insert` 会沿 B 树向下搜索两次；利用 `entry(req_id).or_insert_with(...)` 只查一次槽位即可原地写入并返回。
+        // *state.seen.entry(req_id).or_insert_with(|| {
+        //     state.total += delta;
+        //     state.total
+        // })
+        // ===== HB 01 END =====
     }
 }
 
@@ -129,5 +217,17 @@ mod proofs {
                 result
             );
         }
+
+        // ===== HB 01 BEGIN =====
+        // HB Hint（扫测高丢包正确性的同时，直接套上 `Runtime::check_determinism` 连整个异步集群的双跑确定性一并锁死）：
+        // for seed in 1..=8u64 {
+        //     let mut cfg = Config::default();
+        //     cfg.net.packet_loss_rate = 0.35;
+        //     let out = Runtime::check_determinism(seed, cfg, || async {
+        //         run_add_cluster_session(&[10, 20, 30, 40, 50]).await
+        //     });
+        //     assert_eq!(out, vec![10, 30, 60, 100, 150], "seed {seed} mismatch");
+        // }
+        // ===== HB 01 END =====
     }
 }

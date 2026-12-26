@@ -8,6 +8,13 @@ use std::sync::Mutex;
 /// 双模异步时间与网络门面：
 /// - 开启 `--cfg madsim` 时直通 `madsim` 的确定性虚拟时钟、虚拟网络与受控伪随机源；
 /// - 常规 `not(madsim)` 编译时提供同签名轻量类型，确保 Windows / macOS / Linux 下 `cargo test` 与 IDE 类型补全开箱即用。
+///
+/// HB Hint（`MadSim` 底层接管原理与两处漏网边界）：
+/// 1. 单字节时空异或指纹（`madsim/src/sim/rand.rs` `GlobalRng::with`）：每次抽随机数都记录
+///    `v = rng_clone.gen::<u8>() ^ fold_xor(virtual_time.elapsed().as_nanos())`，把伪随机步数与虚拟时钟纳秒时刻绑死；
+///    `Runtime::check_determinism` 分两次独立线程同种子运行，只要任意一拍随机调用次序或虚拟时刻偏移 1ns 立即精准报错。
+/// 2. 动态链接符号劫持与 `vDSO` 盲区：`MadSim` 导出同名 C 符号 `getrandom`/`getentropy` 截胡 `HashMap` 哈希种子，
+///    但线程局部变量只初始化一次，且 Linux `SystemTime::now()`（`clock_gettime`）直读用户态 `vDSO` 共享页绕过系统调用，故业务代码严禁混用无序 `HashMap` 与物理墙钟。
 #[cfg(madsim)]
 pub mod sim {
     pub use madsim::Config;
