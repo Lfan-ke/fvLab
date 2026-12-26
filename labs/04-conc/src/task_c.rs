@@ -39,15 +39,23 @@ pub fn run_atomic_dual_append(
             });
             bar_ref.wait();
 
-            // BUG: 提前释放了 w_key 的锁才去锁 r_key，破坏了两阶段隔离性！
-            {
-                let mut w_log = fs_ref.lock_log(w_key);
-                w_log.push(val);
-            }
-            let observed = {
-                let r_log = fs_ref.lock_log(r_key);
-                r_log.clone()
+            let (first_key, second_key) = if w_key <= r_key {
+                (w_key, r_key)
+            } else {
+                (r_key, w_key)
             };
+            let mut first_log = fs_ref.lock_log(first_key);
+            let mut second_log = fs_ref.lock_log(second_key);
+
+            let (w_log, r_log) = if w_key == first_key {
+                (&mut *first_log, &*second_log)
+            } else {
+                (&mut *second_log, &*first_log)
+            };
+            w_log.push(val);
+            let observed = r_log.clone();
+            drop(second_log);
+            drop(first_log);
 
             // 记录系统调用返回结果（:ok）
             hist_ref.lock().unwrap().push(ListTxnEvent {
@@ -76,5 +84,15 @@ pub fn run_atomic_dual_append(
 /// - `:index 2`（`:process 0` `:ok`）    ：`[[:w :x 1] [:r :y nil]]`（P0 读到 :y 被 P1 覆写前的初始值 nil，产生 rw 边 P0 -> P1）
 /// - `:index 3`（`:process 1` `:ok`）    ：`[[:w :y 1] [:r :x nil]]`（P1 读到 :x 被 P0 覆写前的初始值 nil，产生 rw 边 P1 -> P0）
 pub fn build_rw_cycle_history_edn() -> String {
-    panic!("FVLAB_TODO_C2: return a 4-event Clojure EDN rw-register history containing an Elle dependency cycle");
+    // ===== 00 BEGIN =====
+    [
+        "{:index 0, :type :invoke, :process 0, :f :txn, :value [[:r :a nil] [:w :b 10]]}",
+        "{:index 1, :type :invoke, :process 1, :f :txn, :value [[:r :b nil] [:w :c 20]]}",
+        "{:index 2, :type :invoke, :process 2, :f :txn, :value [[:r :c nil] [:w :a 30]]}",
+        "{:index 3, :type :ok,     :process 0, :f :txn, :value [[:r :a nil] [:w :b 10]]}",
+        "{:index 4, :type :ok,     :process 1, :f :txn, :value [[:r :b nil] [:w :c 20]]}",
+        "{:index 5, :type :ok,     :process 2, :f :txn, :value [[:r :c nil] [:w :a 30]]}",
+    ]
+    .join("\n")
+    // ===== 00 END =====
 }

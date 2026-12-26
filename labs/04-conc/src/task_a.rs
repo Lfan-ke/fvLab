@@ -34,7 +34,8 @@ pub fn kref_put_and_reclaim(obj: &KernelObj) -> Option<u64> {
 
     #[cfg(not(fvlab_mutant))]
     {
-        let prev = obj.refcnt.fetch_sub(1, Ordering::Relaxed);
+        // let prev = obj.refcnt.fetch_sub(1, Ordering::Relaxed);
+        let prev = obj.refcnt.fetch_sub(1, Ordering::AcqRel);
         if prev != 1 {
             return None;
         }
@@ -61,6 +62,25 @@ mod proofs {
     /// 4. 断言两线程返回值中**恰好只有一个**为 `Some(0x10)`，另一个为 `None`。
     #[test]
     fn loom_kref_no_uaf_race() {
-        panic!("FVLAB_TODO_A2: implement 2-thread loom::model harness for kref_put_and_reclaim");
+        // panic!("FVLAB_TODO_A2: implement 2-thread loom::model harness for kref_put_and_reclaim");
+        loom::model(|| {
+            let obj = Arc::new(KernelObj::new(2, 0x10));
+            let o1 = obj.clone();
+
+            let t = thread::spawn(move || {
+                assert_eq!(o1.peek_payload(), 0x10);
+                kref_put_and_reclaim(&o1)
+            });
+
+            assert_eq!(obj.peek_payload(), 0x10);
+            let main_ret = kref_put_and_reclaim(&obj);
+
+            let child_ret = t.join().unwrap();
+
+            let some_count = (main_ret == Some(0x10)) as u8 + (child_ret == Some(0x10)) as u8;
+            let none_count = (main_ret.is_none()) as u8 + (child_ret.is_none()) as u8;
+            assert_eq!(some_count, 1);
+            assert_eq!(none_count, 1);
+        });
     }
 }

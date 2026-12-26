@@ -33,12 +33,22 @@ pub fn try_reserve_slots(ring: &SlotCounter, count: usize) -> Option<usize> {
 
     #[cfg(not(fvlab_mutant))]
     {
-        let cur = ring.used.load(Ordering::Relaxed);
-        if count > ring.cap.saturating_sub(cur) {
-            return None;
+        let mut cur = ring.used.load(Ordering::Relaxed);
+        loop {
+            if count > ring.cap.saturating_sub(cur) {
+                return None;
+            }
+            let new = cur + count;
+            match ring.used.compare_exchange_weak(
+                cur,
+                new,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(cur),
+                Err(actual) => cur = actual,
+            }
         }
-        let start = ring.used.fetch_add(count, Ordering::Relaxed);
-        Some(start)
     }
 }
 
@@ -56,6 +66,29 @@ mod proofs {
     ///    且最终 `ring.used_len()` 精确等于成功预留的槽位数。
     #[test]
     fn loom_concurrent_slot_reserve() {
-        panic!("FVLAB_TODO_B2: implement 2-thread contending loom::model harness for try_reserve_slots");
+        // panic!("FVLAB_TODO_B2: implement 2-thread contending loom::model harness for try_reserve_slots");
+        loom::model(|| {
+            let ring = Arc::new(SlotCounter::new(4));
+            let r1 = ring.clone();
+
+            let child = thread::spawn(move || try_reserve_slots(&r1, 3));
+
+            let main_ret = try_reserve_slots(&ring, 2);
+            let child_ret = child.join().unwrap();
+
+            if let Some(start) = main_ret {
+                assert!(start + 2 <= 4);
+            }
+            if let Some(start) = child_ret {
+                assert!(start + 3 <= 4);
+            }
+
+            let success_count = (main_ret.is_some() as usize) + (child_ret.is_some() as usize);
+            assert!(success_count <= 1);
+
+            let reserved = main_ret.map(|_| 2).unwrap_or(0)
+                + child_ret.map(|_| 3).unwrap_or(0);
+            assert_eq!(ring.used_len(), reserved);
+        });
     }
 }
