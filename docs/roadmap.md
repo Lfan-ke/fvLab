@@ -11,7 +11,7 @@
 | [03-bmc](../labs/03-bmc/guide.md) | `Kani`、`CBMC` | Rust 与 C 版 `pipe` 环形缓冲及 `poll` 掩码 | 抓出跨回绕 off-by-one、无符号回绕与语义分叉 | 小模块源码级位精确穷举 |
 | [04-conc](../labs/04-conc/guide.md) | `Loom`、`Elle` | 无锁计数/队列与并发读写历史 | 放松 `Acquire`/`Release` 抓交错；构造读写环报违例 | 白盒原子内存序与黑盒并发历史检验 |
 | [05-dst](../labs/05-dst/guide.md) | `MadSim` | 异步消息重传、超时与节点重启 | 丢包与分区找出状态分裂并凭单一种子重放 | 驯服异步与调度不确定性 |
-| `06-model` | `TLA+`、`Apalache`、`Quint`、`Stateright` | 双线程 `pipe` 唤醒、双锁与微型复制协议 | 漏写唤醒或反序加锁导出最短反例 | 刻画死锁、活锁与线性化自由度 |
+| [06-model](../labs/06-model/guide.md) | `TLA+`、`Apalache`、`Quint`、`Stateright` | 双线程 `pipe` 唤醒、双锁与微型复制协议 | 漏写唤醒或反序加锁导出最短反例 | 刻画死锁、活锁与线性化自由度 |
 | `07-mbt` | `MoonBit` `moon prove` | 契约、`.mbtp` 逻辑文件与 `.mlw` | 跑通 `Why3` 证明并对比 `moonc build` 产物 | 理解证明擦除与中间验证层 |
 | `08-verus` | `Verus` | 无界二分查找与抽象 `RingBuf` | 改错循环不变量或终止度量触发拒签 | Ghost 状态、帧条件与契约组合 |
 | `09-lean` | `Lean 4` | `Vec α n` 与迷你表达式编译器 | 篡改常量折叠规则后类型检查拒编 | 理解 Curry-Howard 与语义保持编译 |

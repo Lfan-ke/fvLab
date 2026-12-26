@@ -1,0 +1,10 @@
+[package]
+name = "lab06_model"
+version = "0.1.0"
+edition = "2024"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(fvlab_mutant)'] }
+
+[dependencies]
+stateright = { version = "0.31" }

@@ -242,7 +242,7 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/06-model",
         "tools": "TLA+ + Apalache + Quint + Stateright",
         "dimension": "抽象并发协议与同构 Rust 状态机模型检验",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "05-dst（有限仿真种子不能从协议层面排除死锁、活锁与唤醒丢失）",
         "goal": (
@@ -250,6 +250,42 @@ LABS: list[dict[str, Any]] = [
             "Apalache 符号模型检验，再用 Stateright 在 Rust 中直接验证状态机与线性化。"
         ),
         "mbt_note": "对比高层状态机不变量与源码级函数契约的表达粒度。",
+        "examples": [
+            ("spinlock.tla", "labs/06-model/tla/ExampleSpinlock.tla"),
+            ("spinlock.qnt", "labs/06-model/quint/example_spinlock.qnt"),
+            ("example.rs", "labs/06-model/src/example.rs"),
+        ],
+        "edit_files": [
+            "labs/06-model/tla/TaskAPipeWakeup.tla",
+            "labs/06-model/tla/TaskASymbolicPipe.tla",
+            "labs/06-model/quint/task_b_lock_order.qnt",
+            "labs/06-model/src/task_c.rs",
+            "labs/06-model/src/task_d.rs",
+        ],
+        "readonly_files": [
+            "labs/06-model/tla/ExampleSpinlock.tla",
+            "labs/06-model/tla/VerifyA1.tla",
+            "labs/06-model/tla/VerifyA2.tla",
+            "labs/06-model/quint/example_spinlock.qnt",
+            "labs/06-model/quint/verify_b.qnt",
+            "labs/06-model/src/example.rs",
+            "labs/06-model/src/specs.rs",
+        ],
+        "targets": [
+            ("A1", "labs/06-model/tla/TaskAPipeWakeup.tla", "ReaderCommitSleep"),
+            ("A2", "labs/06-model/tla/TaskASymbolicPipe.tla", "WriterWriteChunk"),
+            ("B1", "labs/06-model/quint/task_b_lock_order.qnt", "t2_acquire_step"),
+            ("B2", "labs/06-model/quint/task_b_lock_order.qnt", "inv_lock_protocol"),
+            ("C1", "labs/06-model/src/task_c.rs", "apply_cache_op"),
+            ("C2", "labs/06-model/src/task_c.rs", "check_page_cache_fsync_safety"),
+            ("D1", "labs/06-model/src/task_d.rs", "replica_on_msg"),
+            ("D2", "labs/06-model/src/task_d.rs", "verify_linearizable_register"),
+        ],
+        "target_deps": {
+            "B2": ["B1", "B2"],
+            "C2": ["C1", "C2"],
+            "D2": ["D1", "D2"],
+        },
     },
     {
         "num": 7,
@@ -742,6 +778,107 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "    mem_state.kv.insert(key, val);\n"
             "}\n"
             "mem_state.kv.clone()\n"
+            "```",
+        ),
+    },
+    "06-model": {
+        "a1": (
+            "读者从 `\"Preparing\"` 真正睡下前必须二次复查 `buf_count = 0`；若写者已在窗口期写入数据（`buf_count > 0`），应直接回到 `\"Running\"`。",
+            "在 `tla/TaskAPipeWakeup.tla` 的 `ReaderCommitSleep` 中：\n\n"
+            "```tla\n"
+            "ReaderCommitSleep ==\n"
+            "    /\\ reader_state = \"Preparing\"\n"
+            "    /\\ reader_state' = IF buf_count = 0 THEN \"Sleeping\" ELSE \"Running\"\n"
+            "    /\\ UNCHANGED buf_count\n"
+            "```",
+        ),
+        "a2": (
+            "在 `tla/TaskASymbolicPipe.tla` 的 `WriterWriteChunk(chunk)` 中同时修两处：写入后总长度不能超过 `PIPE_MAX`，且必须把 `reader_waiting'` 清为 `FALSE`。",
+            "保留上方的 `\\* @type: Int => Bool;` 注释行，将定义改为：\n\n"
+            "```tla\n"
+            "WriterWriteChunk(chunk) ==\n"
+            "    /\\ chunk > 0\n"
+            "    /\\ buf_bytes + chunk <= PIPE_MAX\n"
+            "    /\\ buf_bytes' = buf_bytes + chunk\n"
+            "    /\\ reader_waiting' = FALSE\n"
+            "```",
+        ),
+        "b1": (
+            "线程 1 按 `lock_a -> lock_b` 顺序加锁；把 `quint/task_b_lock_order.qnt` 中线程 2 的 `t2_acquire_step` 改为同样的全局顺序即可消除 AB-BA 环路。",
+            "在 `t2_acquire_step` 中：\n\n"
+            "```quint\n"
+            "  action t2_acquire_step = any {\n"
+            "    all {\n"
+            "      t2_pc == \"Idle\",\n"
+            "      lock_a == 0,\n"
+            "      lock_a' = 2,\n"
+            "      lock_b' = lock_b,\n"
+            "      t1_pc' = t1_pc,\n"
+            "      t2_pc' = \"HoldFirst\",\n"
+            "    },\n"
+            "    all {\n"
+            "      t2_pc == \"HoldFirst\",\n"
+            "      lock_b == 0,\n"
+            "      lock_a' = lock_a,\n"
+            "      lock_b' = 2,\n"
+            "      t1_pc' = t1_pc,\n"
+            "      t2_pc' = \"Crit\",\n"
+            "    },\n"
+            "  }\n"
+            "```",
+        ),
+        "b2": (
+            "在 `val inv_lock_protocol: bool` 中用 `and { ... }` 同时约束：双线程不同时进 `\"Crit\"`、各自在 `\"Crit\"` 时必持双锁、无交叉互锁且 `can_progress` 成立。",
+            "在 `quint/task_b_lock_order.qnt` 中替换 `inv_lock_protocol`：\n\n"
+            "```quint\n"
+            "  val inv_lock_protocol: bool = and {\n"
+            "    not(t1_pc == \"Crit\" and t2_pc == \"Crit\"),\n"
+            "    (t1_pc == \"Crit\") implies (lock_a == 1 and lock_b == 1),\n"
+            "    (t2_pc == \"Crit\") implies (lock_a == 2 and lock_b == 2),\n"
+            "    not(lock_a == 1 and lock_b == 2),\n"
+            "    not(lock_a == 2 and lock_b == 1),\n"
+            "    can_progress,\n"
+            "  }\n"
+            "```",
+        ),
+        "c1": (
+            "后台刷盘在途期间用户可能又调用了 `UserWrite` 把 `next.mem_ver` 推高；只有当 `next.mem_ver == flushed_ver` 时页面才真正干净。",
+            "在 `src/task_c.rs` 的 `CacheOp::FlushComplete` 非变异分支中：\n\n"
+            "```rust\n"
+            "next.dirty = next.mem_ver != flushed_ver;\n"
+            "```",
+        ),
+        "c2": (
+            "创建 `PageCacheModel { max_writes: 3 }`，调用 `.checker().spawn_bfs().join()`，执行 `checker.assert_properties()` 后返回 `checker.unique_state_count()`。",
+            "在 `src/task_c.rs` 的 `check_page_cache_fsync_safety()` 中：\n\n"
+            "```rust\n"
+            "let checker = PageCacheModel { max_writes: 3 }\n"
+            "    .checker()\n"
+            "    .spawn_bfs()\n"
+            "    .join();\n"
+            "checker.assert_properties();\n"
+            "checker.unique_state_count()\n"
+            "```",
+        ),
+        "d1": (
+            "主节点收到 `Put` 时只更新本地值并发 `ReplMsg::Sync` 给备节点（删掉提前回复的 `PutOk`）；等收到备节点的 `ReplMsg::SyncAck` 时再向 `client` 发 `PutOk(req_id)`。",
+            "在 `src/task_d.rs` 的 `replica_on_msg` 中：\n\n"
+            "- `RegisterMsg::Put` 的 `#[cfg(not(fvlab_mutant))]` 块清空（不提前发 `PutOk`）；\n"
+            "- `RegisterMsg::Internal(ReplMsg::SyncAck { req_id, client }) if id == actor.primary_id` 分支改为：\n\n"
+            "```rust\n"
+            "o.send(client, RegisterMsg::PutOk(req_id));\n"
+            "```",
+        ),
+        "d2": (
+            "调用 `build_replicated_reg_model().checker().spawn_bfs().join()`，执行 `checker.assert_properties()` 并返回 `checker.unique_state_count()`。",
+            "在 `src/task_d.rs` 的 `verify_linearizable_register()` 中：\n\n"
+            "```rust\n"
+            "let checker = build_replicated_reg_model()\n"
+            "    .checker()\n"
+            "    .spawn_bfs()\n"
+            "    .join();\n"
+            "checker.assert_properties();\n"
+            "checker.unique_state_count()\n"
             "```",
         ),
     },
@@ -2698,12 +2835,596 @@ def _check_05_dst(only_set: set[str] | None = None) -> tuple[int, dict[str, str]
     return (0 if all_ok else 1), tasks
 
 
+_TLA2TOOLS_VER = "1.8.0"
+_TLA2TOOLS_URL = f"https://github.com/tlaplus/tlaplus/releases/download/v{_TLA2TOOLS_VER}/tla2tools.jar"
+_TLA2TOOLS_SHA256 = "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1"
+
+_APALACHE_VER = "0.63.0"
+_APALACHE_URL = f"https://github.com/apalache-mc/apalache/releases/download/v{_APALACHE_VER}/apalache-{_APALACHE_VER}.zip"
+_APALACHE_SHA256 = "5dcd53dfe118fa5b1433ae74c6b350937c88a01aa2aa4c4cc0f052fe4c63e21d"
+
+_QUINT_VER = "0.35.1"
+
+
+def _ensure_tla2tools_jar() -> Path | None:
+    """Locate or auto-download and SHA-256-verify official tla2tools.jar."""
+    override = os.environ.get("TLA2TOOLS_JAR", "").strip()
+    if override and Path(override).is_file():
+        return Path(override).resolve()
+
+    tla_dir = _fvlab_cache_root() / "tla2tools"
+    jar_path = tla_dir / f"tla2tools-{_TLA2TOOLS_VER}.jar"
+    if jar_path.is_file():
+        return jar_path
+
+    import hashlib
+    import urllib.request
+
+    tla_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        print(f"[下载] 首次运行正在拉取官方 TLA+ tla2tools {_TLA2TOOLS_VER} 至 {tla_dir} ...", flush=True)
+        req = urllib.request.Request(_TLA2TOOLS_URL, headers={"User-Agent": "fvlab-runner"})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(jar_path, "wb") as out_f:
+            shutil.copyfileobj(resp, out_f)
+        digest = hashlib.sha256(jar_path.read_bytes()).hexdigest().lower()
+        if digest != _TLA2TOOLS_SHA256:
+            print(f"[FAIL] tla2tools.jar 校验和不匹配：期望 {_TLA2TOOLS_SHA256}，实测 {digest}", flush=True)
+            jar_path.unlink(missing_ok=True)
+            return None
+    except Exception as exc:
+        print(f"[FAIL] 自动准备 tla2tools.jar 失败: {exc}", flush=True)
+        jar_path.unlink(missing_ok=True)
+        return None
+    return jar_path if jar_path.is_file() else None
+
+
+def _ensure_apalache_jar() -> Path | None:
+    """Locate or auto-download and SHA-256-verify official Apalache standalone JAR."""
+    override = os.environ.get("APALACHE_JAR", "").strip()
+    if override and Path(override).is_file():
+        return Path(override).resolve()
+
+    apa_root = _fvlab_cache_root() / "apalache"
+    jar_path = apa_root / _APALACHE_VER / f"apalache-{_APALACHE_VER}" / "lib" / "apalache.jar"
+    if jar_path.is_file():
+        return jar_path
+
+    import hashlib
+    import urllib.request
+    import zipfile
+
+    apa_root.mkdir(parents=True, exist_ok=True)
+    zip_path = apa_root / f"apalache-{_APALACHE_VER}.zip"
+    try:
+        if not zip_path.is_file():
+            print(f"[下载] 首次运行正在拉取官方 Apalache {_APALACHE_VER} 至 {apa_root} ...", flush=True)
+            curl_bin = shutil.which("curl.exe" if sys.platform == "win32" else "curl")
+            if curl_bin:
+                subprocess.run(
+                    [curl_bin, "-L", "-C", "-", "--retry", "3", "-o", str(zip_path), _APALACHE_URL],
+                    check=True,
+                )
+            else:
+                req = urllib.request.Request(_APALACHE_URL, headers={"User-Agent": "fvlab-runner"})
+                with urllib.request.urlopen(req, timeout=300) as resp, open(zip_path, "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest().lower()
+        if digest != _APALACHE_SHA256:
+            print(f"[FAIL] Apalache 压缩包校验和不匹配：期望 {_APALACHE_SHA256}，实测 {digest}", flush=True)
+            zip_path.unlink(missing_ok=True)
+            return None
+        extract_dir = apa_root / _APALACHE_VER
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+    except Exception as exc:
+        print(f"[FAIL] 自动准备 Apalache 失败: {exc}", flush=True)
+        return None
+    return jar_path if jar_path.is_file() else None
+
+
+def _ensure_quint_cmd() -> list[str] | None:
+    """Locate or auto-install official Quint CLI into fvLab cache."""
+    override = os.environ.get("QUINT_BIN", "").strip()
+    if override and Path(override).is_file():
+        return [str(Path(override).resolve())]
+
+    sys_quint = shutil.which("quint")
+    if sys_quint:
+        return [sys_quint]
+
+    npm_dir = _fvlab_cache_root() / "quint-npm"
+    bin_name = "quint.cmd" if sys.platform == "win32" else "quint"
+    cached_bin = npm_dir / "node_modules" / ".bin" / bin_name
+    if cached_bin.is_file():
+        return [str(cached_bin)]
+
+    npm = shutil.which("npm.cmd" if sys.platform == "win32" else "npm") or shutil.which("npm")
+    if npm:
+        npm_dir.mkdir(parents=True, exist_ok=True)
+        print(f"[安装] 首次运行正在安装官方 @informalsystems/quint@{_QUINT_VER} 至 {npm_dir} ...", flush=True)
+        proc = subprocess.run(
+            [npm, "install", "--prefix", str(npm_dir), "--no-audit", "--no-fund", f"@informalsystems/quint@{_QUINT_VER}"],
+            capture_output=False,
+        )
+        if proc.returncode == 0 and cached_bin.is_file():
+            return [str(cached_bin)]
+
+    print("[FAIL] 未找到 quint 或 npm，请安装 Node.js (npm) 或设置 QUINT_BIN。", flush=True)
+    return None
+
+
+def _find_java_bin() -> str | None:
+    return shutil.which("java")
+
+
+def _check_06_model(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    import tempfile
+
+    meta = LAB_BY_ID["06-model"]
+    lab_dir = ROOT / "labs" / "06-model"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a1 = only_set is None or "A1" in only_set
+    want_a2 = only_set is None or "A2" in only_set
+    want_b = any(t in ("B1", "B2") for t in active_tags)
+    want_c = any(t in ("C1", "C2") for t in active_tags)
+    want_d = any(t in ("D1", "D2") for t in active_tags)
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    clean_env["NO_COLOR"] = "1"
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    tmp_base = _fvlab_cache_root() / "tmp"
+    tmp_base.mkdir(parents=True, exist_ok=True)
+    work_tmp = Path(tempfile.mkdtemp(prefix="model-06-", dir=str(tmp_base)))
+
+    java = _find_java_bin()
+    cargo = shutil.which("cargo")
+    ex_ok = True
+    a1_ok = True
+    a2_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+    d1_ok = True
+    d2_ok = True
+
+    try:
+        tla_jar = _ensure_tla2tools_jar() if (want_a1 or only_set is None) else None
+        apa_jar = _ensure_apalache_jar() if want_a2 else None
+        quint_cmd = _ensure_quint_cmd() if (want_b or only_set is None) else None
+
+        def _run_tlc(cfg_name: str, tla_name: str, *, quiet: bool = False) -> int:
+            if not java or not tla_jar:
+                return 127
+            meta_dir = Path(tempfile.mkdtemp(prefix="tlc-", dir=str(work_tmp)))
+            tla_cwd = lab_dir / "tla"
+            cmd = [
+                java,
+                f"-Djava.io.tmpdir={work_tmp}",
+                "-XX:+UseParallelGC",
+                "-cp",
+                str(tla_jar),
+                "tlc2.TLC",
+                "-metadir",
+                str(meta_dir),
+                "-noGenerateSpecTE",
+                "-cleanup",
+                "-workers",
+                "1",
+                "-config",
+                cfg_name,
+                tla_name,
+            ]
+            if quiet:
+                return subprocess.run(cmd, cwd=tla_cwd, env=clean_env, capture_output=True).returncode
+            return _stream_run(cmd, cwd=tla_cwd, env=clean_env)
+
+        def _run_apalache(inv_name: str, tla_rel: str, *, length: int = 4, quiet: bool = False) -> int:
+            if not java or not apa_jar:
+                return 127
+            out_d = Path(tempfile.mkdtemp(prefix="apa-out-", dir=str(work_tmp)))
+            run_d = Path(tempfile.mkdtemp(prefix="apa-run-", dir=str(work_tmp)))
+            cmd = [
+                java,
+                f"-Djava.io.tmpdir={work_tmp}",
+                "-jar",
+                str(apa_jar),
+                "check",
+                f"--out-dir={out_d}",
+                f"--run-dir={run_d}",
+                f"--length={length}",
+                f"--inv={inv_name}",
+                tla_rel,
+            ]
+            if quiet:
+                return subprocess.run(cmd, cwd=lab_dir, env=clean_env, capture_output=True).returncode
+            return _stream_run(cmd, cwd=lab_dir, env=clean_env)
+
+        def _run_quint(extra_args: list[str], *, quiet: bool = False) -> int:
+            if not quint_cmd:
+                return 127
+            cmd = [*quint_cmd, *extra_args]
+            if quiet:
+                return subprocess.run(cmd, cwd=lab_dir, env=clean_env, capture_output=True).returncode
+            return _stream_run(cmd, cwd=lab_dir, env=clean_env)
+
+        if only_set is None:
+            print("=== [1/5] 三语言同构自旋锁示例检查 (TLC + Quint + Stateright) ===", flush=True)
+            if not java or not tla_jar or not quint_cmd or not cargo:
+                print("[FAIL] 缺少 Java / Quint / Cargo 运行环境。", flush=True)
+                ex_ok = False
+            else:
+                rc_ex_tlc = _run_tlc("ExampleSpinlock.cfg", "ExampleSpinlock.tla", quiet=True)
+                rc_ex_qnt = _run_quint(
+                    [
+                        "run",
+                        "--backend=typescript",
+                        "--seed=42",
+                        "--max-samples=120",
+                        "--max-steps=12",
+                        "--invariant=mutual_exclusion",
+                        "quint/example_spinlock.qnt",
+                    ],
+                    quiet=True,
+                )
+                rc_ex_rs = _stream_run(
+                    [
+                        cargo,
+                        "test",
+                        "--lib",
+                        "--",
+                        "--exact",
+                        "example::tests::example_0_stateright_spinlock_bfs",
+                    ],
+                    cwd=lab_dir,
+                    env=clean_env,
+                )
+                ex_ok = rc_ex_tlc == 0 and rc_ex_qnt == 0 and rc_ex_rs == 0
+                if not ex_ok:
+                    print("[FAIL] 基础参考示例自检未通过。", flush=True)
+
+        if want_a1 or want_a2:
+            hdr_a = (
+                "\n=== [单题] 任务 A - TLA+ 显式枚举与 Apalache Z3 符号模型检验 ==="
+                if only_set
+                else "\n=== [2/5] 任务 A - TLA+ 显式枚举与 Apalache Z3 符号模型检验 ==="
+            )
+            print(hdr_a, flush=True)
+
+        if want_a1:
+            print("--- [A1] TLC 全状态穷举检验 TaskAPipeWakeup.tla (ReaderCommitSleep) ---", flush=True)
+            if not java or not tla_jar:
+                _emit("FAIL", "A1", "未检测到 Java 或 tla2tools.jar")
+                a1_ok = False
+            else:
+                rc_a1 = _run_tlc("VerifyA1.cfg", "VerifyA1.tla")
+                if rc_a1 == 0:
+                    reach_rc = _run_tlc("VerifyA1Reach.cfg", "VerifyA1.tla", quiet=True)
+                    if reach_rc != 0:
+                        _emit("PASS", "A1", "TLC 全状态图穷举通过：消除管道唤醒丢失且零死锁")
+                    else:
+                        _emit("FAIL", "A1", "ReaderCommitSleep 从未进入 Sleeping 态（空缓冲时读者应合法休眠）")
+                        a1_ok = False
+                else:
+                    _emit("FAIL", "A1", "TLC 检出唤醒丢失（NoLostWakeup 违例）或状态死锁")
+                    a1_ok = False
+
+        if want_a2:
+            print("--- [A2] Apalache 符号检验 TaskASymbolicPipe.tla (1..65536 块写入) ---", flush=True)
+            if not java or not apa_jar:
+                _emit("FAIL", "A2", "未检测到 Java 或 Apalache JAR")
+                a2_ok = False
+            else:
+                rc_a2 = _run_apalache("AuthSymbolicPipeInv", "tla/VerifyA2.tla", length=4)
+                if rc_a2 == 0:
+                    reach_a2 = _run_apalache("AuthCanFillMaxProbe", "tla/VerifyA2.tla", length=2, quiet=True)
+                    if reach_a2 != 0:
+                        _emit("PASS", "A2", "Apalache (Z3) 符号证明通过：1..65536 任意块写入满足容量与唤醒不变量")
+                    else:
+                        _emit("FAIL", "A2", "WriterWriteChunk 守卫过严导致无法写满 PIPE_MAX (65536)")
+                        a2_ok = False
+                else:
+                    _emit("FAIL", "A2", "Apalache 检出大块写入容量越界或未唤醒等待读者")
+                    a2_ok = False
+
+        if want_b:
+            hdr_b = (
+                "\n=== [单题] 任务 B - Quint 现代规约语言双锁死锁与不变量检验 ==="
+                if only_set
+                else "\n=== [3/5] 任务 B - Quint 现代规约语言双锁死锁与不变量检验 ==="
+            )
+            print(hdr_b, flush=True)
+            if not quint_cmd:
+                for tag in [t for t in ("B1", "B2") if only_set is None or t in only_set]:
+                    _emit("FAIL", tag, "未就绪 Quint CLI")
+                b1_ok = False
+                b2_ok = False
+            else:
+                if only_set is None or "B1" in only_set:
+                    print("--- [B1] Quint 检验 t2_acquire_step 双锁顺序 ---", flush=True)
+                    rc_b1 = _run_quint(
+                        [
+                            "run",
+                            "--backend=typescript",
+                            "--seed=17",
+                            "--max-samples=250",
+                            "--max-steps=16",
+                            "--invariant=auth_b1_lock_safety",
+                            "quint/verify_b.qnt",
+                        ]
+                    )
+                    if rc_b1 == 0:
+                        reach_b1 = _run_quint(
+                            [
+                                "run",
+                                "--backend=typescript",
+                                "--seed=17",
+                                "--max-samples=250",
+                                "--max-steps=16",
+                                "--invariant=auth_t2_never_crit_probe",
+                                "quint/verify_b.qnt",
+                            ],
+                            quiet=True,
+                        )
+                        if reach_b1 != 0:
+                            _emit("PASS", "B1", "Quint 验证通过：双线程统一锁序消除 AB-BA 死锁且保持临界区可达")
+                        else:
+                            _emit("FAIL", "B1", "t2_acquire_step 修改后线程 2 永远无法进入临界区 Crit")
+                            b1_ok = False
+                    else:
+                        _emit("FAIL", "B1", "Quint 检出 AB-BA 交叉锁死或持锁状态违例")
+                        b1_ok = False
+
+                if only_set is None or "B2" in only_set:
+                    qnt_file = lab_dir / "quint" / "task_b_lock_order.qnt"
+                    if has_active_todo(qnt_file, "FVLAB_TODO_B2"):
+                        _emit("TODO", "B2", "请在 quint/task_b_lock_order.qnt 中补全 inv_lock_protocol 不变量")
+                        b2_ok = False
+                    else:
+                        print("--- [B2] Quint 检验 inv_lock_protocol 不变量与毒化反例敏感度 ---", flush=True)
+                        rc_b2 = _run_quint(
+                            [
+                                "run",
+                                "--backend=typescript",
+                                "--seed=29",
+                                "--max-samples=250",
+                                "--max-steps=16",
+                                "--invariant=inv_lock_protocol",
+                                "quint/task_b_lock_order.qnt",
+                            ]
+                        )
+                        if rc_b2 != 0:
+                            _emit("FAIL", "B2", "inv_lock_protocol 在合法状态轨迹上不成立或存在语法/类型错误")
+                            b2_ok = False
+                        else:
+                            raw_qnt = qnt_file.read_text(encoding="utf-8")
+                            rbrace = raw_qnt.rfind("}")
+                            poison_qnt = work_tmp / "poison_task_b.qnt"
+                            injected = (
+                                raw_qnt[:rbrace]
+                                + '\n  action __fvlab_p_abba = all { lock_a\' = 1, lock_b\' = 2, t1_pc\' = "HoldFirst", t2_pc\' = "HoldFirst" }\n'
+                                + '  action __fvlab_p_crit = all { lock_a\' = 1, lock_b\' = 1, t1_pc\' = "Crit", t2_pc\' = "Crit" }\n'
+                                + '  action __fvlab_p_leak = all { lock_a\' = 0, lock_b\' = 1, t1_pc\' = "Crit", t2_pc\' = "Idle" }\n'
+                                + "  action __fvlab_noop = all { lock_a' = lock_a, lock_b' = lock_b, t1_pc' = t1_pc, t2_pc' = t2_pc }\n}\n"
+                            )
+                            poison_qnt.write_text(injected, encoding="utf-8")
+                            p_ok = True
+                            for p_init in ("__fvlab_p_abba", "__fvlab_p_crit", "__fvlab_p_leak"):
+                                prc = _run_quint(
+                                    [
+                                        "run",
+                                        "--backend=typescript",
+                                        "--max-samples=1",
+                                        "--max-steps=1",
+                                        f"--init={p_init}",
+                                        "--step=__fvlab_noop",
+                                        "--invariant=inv_lock_protocol",
+                                        str(poison_qnt),
+                                    ],
+                                    quiet=True,
+                                )
+                                if prc == 0:
+                                    p_ok = False
+                                    break
+                            if p_ok:
+                                _emit("PASS", "B2", "inv_lock_protocol 通过合法轨迹检验并精准拦截全部互斥/死锁毒化态")
+                            else:
+                                _emit("FAIL", "B2", "inv_lock_protocol 约束过弱（未能同时拦截双 Crit、失锁 Crit 与 AB-BA 互锁态）")
+                                b2_ok = False
+
+        mut_env = clean_env.copy()
+        prev_rf = mut_env.get("RUSTFLAGS", "").strip()
+        mut_env["RUSTFLAGS"] = f"{prev_rf} --cfg fvlab_mutant".strip()
+
+        if want_c:
+            hdr_c = (
+                "\n=== [单题] 任务 C - Stateright 页缓存异步回写与 fsync 状态机检验 ==="
+                if only_set
+                else "\n=== [4/5] 任务 C - Stateright 页缓存异步回写与 fsync 状态机检验 ==="
+            )
+            print(hdr_c, flush=True)
+            if not cargo:
+                for tag in [t for t in ("C1", "C2") if only_set is None or t in only_set]:
+                    _emit("FAIL", tag, "未找到 cargo")
+                c1_ok = False
+                c2_ok = False
+            else:
+                if only_set is None or "C1" in only_set:
+                    print("--- [C1] 验证 apply_cache_op ---", flush=True)
+                    rc_c1 = _stream_run(
+                        [
+                            cargo,
+                            "test",
+                            "--lib",
+                            "--",
+                            "--nocapture",
+                            "--exact",
+                            "specs::verify_stateright_harnesses::verify_c1_page_cache_writeback_model",
+                        ],
+                        cwd=lab_dir,
+                        env=clean_env,
+                    )
+                    if rc_c1 == 0:
+                        _emit("PASS", "C1", "Stateright BFS 穷举通过：异步回写期间新写入保持脏页标志不丢数据")
+                    else:
+                        _emit("FAIL", "C1", "Stateright 检出在途回写误清脏位导致 fsync 落盘版本失真")
+                        c1_ok = False
+
+                if only_set is None or "C2" in only_set:
+                    if has_active_todo(lab_dir / "src" / "task_c.rs", "FVLAB_TODO_C2"):
+                        _emit("TODO", "C2", "请在 src/task_c.rs 中补全 check_page_cache_fsync_safety")
+                        c2_ok = False
+                    else:
+                        print("--- [C2] 验证 check_page_cache_fsync_safety ---", flush=True)
+                        rc_c2 = _stream_run(
+                            [
+                                cargo,
+                                "test",
+                                "--lib",
+                                "--",
+                                "--nocapture",
+                                "--exact",
+                                "task_c::proofs::stateright_page_cache_bfs",
+                            ],
+                            cwd=lab_dir,
+                            env=clean_env,
+                        )
+                        if rc_c2 == 0:
+                            mut_c2 = subprocess.run(
+                                [
+                                    cargo,
+                                    "test",
+                                    "--lib",
+                                    "--",
+                                    "--exact",
+                                    "task_c::proofs::stateright_page_cache_bfs",
+                                ],
+                                cwd=lab_dir,
+                                env=mut_env,
+                                capture_output=True,
+                            ).returncode
+                            if mut_c2 != 0:
+                                _emit("PASS", "C2", "check_page_cache_fsync_safety 通过全状态穷举与回写变异检定")
+                            else:
+                                _emit("FAIL", "C2", "check_page_cache_fsync_safety 未调用 assert_properties() 拦截脏位变异")
+                                c2_ok = False
+                        else:
+                            _emit("FAIL", "C2", "check_page_cache_fsync_safety 未通过验证")
+                            c2_ok = False
+
+        if want_d:
+            hdr_d = (
+                "\n=== [单题] 任务 D - Stateright 主从寄存器全乱序线性一致性检验 ==="
+                if only_set
+                else "\n=== [5/5] 任务 D - Stateright 主从寄存器全乱序线性一致性检验 ==="
+            )
+            print(hdr_d, flush=True)
+            if not cargo:
+                for tag in [t for t in ("D1", "D2") if only_set is None or t in only_set]:
+                    _emit("FAIL", tag, "未找到 cargo")
+                d1_ok = False
+                d2_ok = False
+            else:
+                if only_set is None or "D1" in only_set:
+                    print("--- [D1] 验证 replica_on_msg ---", flush=True)
+                    rc_d1 = _stream_run(
+                        [
+                            cargo,
+                            "test",
+                            "--lib",
+                            "--",
+                            "--nocapture",
+                            "--exact",
+                            "specs::verify_stateright_harnesses::verify_d1_primary_backup_linearizability",
+                        ],
+                        cwd=lab_dir,
+                        env=clean_env,
+                    )
+                    if rc_d1 == 0:
+                        _emit("PASS", "D1", "Stateright LinearizabilityTester 穷举通过：主从同步确认后返回满足严格线性一致性")
+                    else:
+                        _emit("FAIL", "D1", "Stateright 检出提前返回 PutOk 导致备节点脏旧读违反线性一致性")
+                        d1_ok = False
+
+                if only_set is None or "D2" in only_set:
+                    if has_active_todo(lab_dir / "src" / "task_d.rs", "FVLAB_TODO_D2"):
+                        _emit("TODO", "D2", "请在 src/task_d.rs 中补全 verify_linearizable_register")
+                        d2_ok = False
+                    else:
+                        print("--- [D2] 验证 verify_linearizable_register ---", flush=True)
+                        rc_d2 = _stream_run(
+                            [
+                                cargo,
+                                "test",
+                                "--lib",
+                                "--",
+                                "--nocapture",
+                                "--exact",
+                                "task_d::proofs::stateright_replicated_register_linearizability",
+                            ],
+                            cwd=lab_dir,
+                            env=clean_env,
+                        )
+                        if rc_d2 == 0:
+                            mut_d2 = subprocess.run(
+                                [
+                                    cargo,
+                                    "test",
+                                    "--lib",
+                                    "--",
+                                    "--exact",
+                                    "task_d::proofs::stateright_replicated_register_linearizability",
+                                ],
+                                cwd=lab_dir,
+                                env=mut_env,
+                                capture_output=True,
+                            ).returncode
+                            if mut_d2 != 0:
+                                _emit("PASS", "D2", "verify_linearizable_register 通过全乱序穷举与提前回复变异检定")
+                            else:
+                                _emit("FAIL", "D2", "verify_linearizable_register 未调用 assert_properties() 拦截线性化违例")
+                                d2_ok = False
+                        else:
+                            _emit("FAIL", "D2", "verify_linearizable_register 未通过验证")
+                            d2_ok = False
+    finally:
+        shutil.rmtree(work_tmp, ignore_errors=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        ex_ok
+        and a1_ok
+        and a2_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and d1_ok
+        and d2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
     "03-bmc": _check_03_bmc,
     "04-conc": _check_04_conc,
     "05-dst": _check_05_dst,
+    "06-model": _check_06_model,
 }
 
 

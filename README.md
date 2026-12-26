@@ -47,7 +47,7 @@ python fvlab.py check 01-smt
 | 03 | [labs/03-bmc](labs/03-bmc/guide.md) | `Kani` + `CBMC` | C 与 Rust 环形缓冲源码级位精确有界模型检验及展开深度边界 |
 | 04 | [labs/04-conc](labs/04-conc/guide.md) | `Loom` + `Elle` | 白盒 C11 原子内存序全交错搜索与黑盒并发读写历史环检测 |
 | 05 | [labs/05-dst](labs/05-dst/guide.md) | `MadSim` | 异步调度、虚拟时钟接管与单种子确定性网络故障重放 |
-| 06 | `labs/06-model` | `TLA+` + `Apalache` + `Quint` + `Stateright` | 并发唤醒与锁序规约的显式状态枚举、SMT 符号检验与线性化验证 |
+| 06 | [labs/06-model](labs/06-model/guide.md) | `TLA+` + `Apalache` + `Quint` + `Stateright` | 并发唤醒与锁序规约的显式状态枚举、SMT 符号检验与线性化验证 |
 | 07 | `labs/07-mbt` | `MoonBit` | 函数内嵌契约、`Why3` `.mlw` 验证条件拆解与编译期证明擦除边界 |
 | 08 | `labs/08-verus` | `Verus` | 无界霍尔逻辑、循环不变量、`Ghost` 幽灵序列与帧条件隔离 |
 | 09 | `labs/09-lean` | `Lean 4` | 依赖类型索引向量与带常量折叠优化的迷你语义保持编译器 |
