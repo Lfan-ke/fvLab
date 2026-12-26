@@ -8,7 +8,7 @@
 
 - `Python 3.14+` 与 [`uv`](https://docs.astral.sh/uv/)
 - `Rust` 与 `Cargo` 最新稳定版（通过 [`rustup`](https://rustup.rs/) 管理；阶段 2 的未定义行为检查另需 `rustup toolchain install nightly --component miri`，Windows 下也可直接装在 WSL 中由脚本自动调用）
-- 进阶阶段按需工具（进入对应阶段前无需预装，各阶段 `primer.md` 附指引）：`MoonBit`（`moon`）、`Kani` / `CBMC`、`TLA+` / `Apalache` / `Quint`、`Verus`、`Lean 4`、`Rattle`
+- 进阶阶段按需工具（进入对应阶段前无需预装，各阶段 `primer.md` 附指引）：`Java 21+`（供阶段 4 `Elle` 与阶段 6 `TLA+` 运行）、`MoonBit`（`moon`）、`Kani` / `CBMC`、`TLA+` / `Apalache` / `Quint`、`Verus`、`Lean 4`、`Rattle`
 
 ## 快速开始
 
@@ -45,7 +45,7 @@ python fvlab.py check 01-smt
 | 01 | [labs/01-smt](labs/01-smt/guide.md) | `Z3` | 64 位无符号回绕、区间暗桩反例求解与错误码优先序等价证明 |
 | 02 | [labs/02-pbt](labs/02-pbt/guide.md) | `Proptest` + `Bolero` + `Miri` | 随机属性缩减、跨引擎统一测试入口与未对齐 / 借用栈 UB 检测 |
 | 03 | [labs/03-bmc](labs/03-bmc/guide.md) | `Kani` + `CBMC` | C 与 Rust 环形缓冲源码级位精确有界模型检验及展开深度边界 |
-| 04 | `labs/04-conc` | `Loom` + `Elle` | 白盒 C11 原子内存序全交错搜索与黑盒并发读写历史环检测 |
+| 04 | [labs/04-conc](labs/04-conc/guide.md) | `Loom` + `Elle` | 白盒 C11 原子内存序全交错搜索与黑盒并发读写历史环检测 |
 | 05 | `labs/05-dst` | `MadSim` | 异步调度、虚拟时钟接管与单种子确定性网络故障重放 |
 | 06 | `labs/06-model` | `TLA+` + `Apalache` + `Quint` + `Stateright` | 并发唤醒与锁序规约的显式状态枚举、SMT 符号检验与线性化验证 |
 | 07 | `labs/07-mbt` | `MoonBit` | 函数内嵌契约、`Why3` `.mlw` 验证条件拆解与编译期证明擦除边界 |

@@ -159,14 +159,40 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/04-conc",
         "tools": "Loom + Elle",
         "dimension": "白盒原子内存序交错与黑盒并发历史违例检测",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "03-bmc（单线程有界模型检验无法覆盖弱内存序重排与黑盒并发历史）",
         "goal": (
-            "白盒侧用 Loom 穷举无锁原语在 C11 Acquire/Release/Relaxed 下的合法交错；"
+            "白盒侧用 Loom 穷举无锁引用计数与环形槽位预留在 C11 Acquire/Release/Relaxed 下的合法交错；"
             "黑盒侧用 Elle 仅凭外部记录的并发读写调用历史反推出隔离性依赖环。"
         ),
         "mbt_note": "聚焦并发可观测语义与内存序交错。",
+        "examples": [
+            ("example.rs", "labs/04-conc/src/example.rs"),
+            ("elle/example.edn", "labs/04-conc/elle/example.edn"),
+        ],
+        "edit_files": [
+            "labs/04-conc/src/task_a.rs",
+            "labs/04-conc/src/task_b.rs",
+            "labs/04-conc/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/04-conc/src/example.rs",
+            "labs/04-conc/src/specs.rs",
+            "labs/04-conc/elle/example.edn",
+        ],
+        "targets": [
+            ("A1", "labs/04-conc/src/task_a.rs", "kref_put_and_reclaim"),
+            ("A2", "labs/04-conc/src/task_a.rs", "loom_kref_no_uaf_race"),
+            ("B1", "labs/04-conc/src/task_b.rs", "try_reserve_slots"),
+            ("B2", "labs/04-conc/src/task_b.rs", "loom_concurrent_slot_reserve"),
+            ("C1", "labs/04-conc/src/task_c.rs", "run_atomic_dual_append"),
+            ("C2", "labs/04-conc/src/task_c.rs", "build_rw_cycle_history_edn"),
+        ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+            "B2": ["B1", "B2"],
+        },
     },
     {
         "num": 5,
@@ -439,6 +465,124 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "    rust_pipe_poll_mask(len, cap, readers, writers),\n"
             "    linux_pipe_poll_mask(len, cap, readers, writers)\n"
             ");\n"
+            "```",
+        ),
+    },
+    "04-conc": {
+        "a1": (
+            "非最后持有者在放弃引用时必须用 `Release` 把此前对 `payload` 的访问发布出去；"
+            "而观测到 `prev == 1` 的最后持有者在独占修改 `payload` 前必须补上 `Acquire` 同步边（两者缺一不可）。",
+            "在 `kref_put_and_reclaim(obj)` 的 `#[cfg(not(fvlab_mutant))]` 分支中（与 `std::sync::Arc::drop` 同构）：\n\n"
+            "```rust\n"
+            "let prev = obj.refcnt.fetch_sub(1, Ordering::Release);\n"
+            "if prev != 1 {\n"
+            "    return None;\n"
+            "}\n"
+            "atomic::fence(Ordering::Acquire);\n"
+            "let val = obj.payload.with_mut(|ptr| unsafe {\n"
+            "    let v = *ptr;\n"
+            "    *ptr = 0;\n"
+            "    v\n"
+            "});\n"
+            "Some(val)\n"
+            "```\n\n"
+            "（或者直接在 `fetch_sub` 上使用 `Ordering::AcqRel`。）",
+        ),
+        "a2": (
+            "在 `loom::model(|| { ... })` 中创建初始计数 `2` 的 `Arc::new(KernelObj::new(2, 0x10))`，"
+            "务必让主线程和子线程在调用 `kref_put_and_reclaim` 前都先执行一次 `peek_payload()`，否则无法触发读写因果冲突。",
+            "在 `loom_kref_no_uaf_race()` 中：\n\n"
+            "```rust\n"
+            "loom::model(|| {\n"
+            "    let obj = Arc::new(KernelObj::new(2, 0x10));\n"
+            "    let o1 = obj.clone();\n"
+            "    let t1 = thread::spawn(move || {\n"
+            "        assert_eq!(o1.peek_payload(), 0x10);\n"
+            "        kref_put_and_reclaim(&o1)\n"
+            "    });\n"
+            "    assert_eq!(obj.peek_payload(), 0x10);\n"
+            "    let r0 = kref_put_and_reclaim(&obj);\n"
+            "    let r1 = t1.join().unwrap();\n"
+            "    assert!(matches!((r0, r1), (Some(0x10), None) | (None, Some(0x10))));\n"
+            "});\n"
+            "```",
+        ),
+        "b1": (
+            "`load` 检查与 `fetch_add` 扣减分成两步会导致并发超卖；必须改用 `compare_exchange_weak` 循环，"
+            "仅当 `ring.used` 仍等于刚检查过够用的 `cur` 时才原子更新为 `cur + count`。",
+            "在 `try_reserve_slots(ring, count)` 的 `#[cfg(not(fvlab_mutant))]` 分支中：\n\n"
+            "```rust\n"
+            "let mut cur = ring.used.load(Ordering::Relaxed);\n"
+            "loop {\n"
+            "    if count > ring.cap - cur {\n"
+            "        return None;\n"
+            "    }\n"
+            "    match ring.used.compare_exchange_weak(\n"
+            "        cur,\n"
+            "        cur + count,\n"
+            "        Ordering::AcqRel,\n"
+            "        Ordering::Relaxed,\n"
+            "    ) {\n"
+            "        Ok(_) => return Some(cur),\n"
+            "        Err(actual) => cur = actual,\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+        "b2": (
+            "在容量 `4` 的 `SlotCounter` 上启动两个并发线程分别申请 `3` 和 `2`（总和 `5 > 4`），"
+            "断言成功预留区间不越界、两线程不会同时成功，且最终 `ring.used_len()` 等于成功预留量。",
+            "在 `loom_concurrent_slot_reserve()` 中：\n\n"
+            "```rust\n"
+            "loom::model(|| {\n"
+            "    let ring = Arc::new(SlotCounter::new(4));\n"
+            "    let r1 = ring.clone();\n"
+            "    let t1 = thread::spawn(move || try_reserve_slots(&r1, 3));\n"
+            "    let res0 = try_reserve_slots(&ring, 2);\n"
+            "    let res1 = t1.join().unwrap();\n"
+            "    let mut total = 0;\n"
+            "    if let Some(s0) = res0 { assert!(s0 + 2 <= 4); total += 2; }\n"
+            "    if let Some(s1) = res1 { assert!(s1 + 3 <= 4); total += 3; }\n"
+            "    assert!(!(res0.is_some() && res1.is_some()));\n"
+            "    assert_eq!(ring.used_len(), total);\n"
+            "});\n"
+            "```",
+        ),
+        "c1": (
+            "两阶段加锁要求在完成写入和读取之前不能提前释放任何一把锁；同时为防止 P0 锁 `(LogA, LogB)` 与 P1 锁 `(LogB, LogA)` 形成 AB-BA 死锁，"
+            "两个线程都必须按统一的全局顺序（如先 `LogA` 后 `LogB`）获取双锁。",
+            "在 `run_atomic_dual_append` 线程闭包内的 `bar_ref.wait();` 之后：\n\n"
+            "```rust\n"
+            "let observed = if w_key == r_key {\n"
+            "    let mut g = fs_ref.lock_log(w_key);\n"
+            "    g.push(val);\n"
+            "    g.clone()\n"
+            "} else {\n"
+            "    let first = w_key.min(r_key);\n"
+            "    let second = w_key.max(r_key);\n"
+            "    let mut g1 = fs_ref.lock_log(first);\n"
+            "    let mut g2 = fs_ref.lock_log(second);\n"
+            "    if w_key == first {\n"
+            "        g1.push(val);\n"
+            "        g2.clone()\n"
+            "    } else {\n"
+            "        g2.push(val);\n"
+            "        g1.clone()\n"
+            "    }\n"
+            "};\n"
+            "```",
+        ),
+        "c2": (
+            "参考 `elle/example.edn` 的每行 Map 格式，让进程 0 与进程 1 先双双 `:invoke`，"
+            "再让进程 0 写 `:x 1` 读 `:y nil`（或 `1`）、进程 1 写 `:y 1` 读 `:x nil`（或 `1`），即可闭合成 `rw` 或 `wr` 环。",
+            "在 `build_rw_cycle_history_edn()` 中返回 4 行 EDN 字符串（写偏序反依赖环 `G2-item`）：\n\n"
+            "```rust\n"
+            "[\n"
+            "    \"{:index 0, :type :invoke, :process 0, :f :txn, :value [[:w :x 1] [:r :y nil]]}\",\n"
+            "    \"{:index 1, :type :invoke, :process 1, :f :txn, :value [[:w :y 1] [:r :x nil]]}\",\n"
+            "    \"{:index 2, :type :ok,     :process 0, :f :txn, :value [[:w :x 1] [:r :y nil]]}\",\n"
+            "    \"{:index 3, :type :ok,     :process 1, :f :txn, :value [[:w :y 1] [:r :x nil]]}\",\n"
+            "].join(\"\\n\") + \"\\n\"\n"
             "```",
         ),
     },
@@ -1694,10 +1838,482 @@ def _check_03_bmc(only_set: set[str] | None = None) -> tuple[int, dict[str, str]
     return (0 if all_ok else 1), tasks
 
 
+_ELLE_CLI_VER = "0.1.11"
+_ELLE_CLI_URL = (
+    f"https://github.com/ligurio/elle-cli/releases/download/{_ELLE_CLI_VER}/"
+    f"elle-cli-bin-{_ELLE_CLI_VER}.zip"
+)
+_ELLE_CLI_SHA256 = "9d3c72eaf3ccc4d0c7dc1da710264dee01f03af58c9fa177fec3f78ff5af1779"
+
+
+def _fvlab_cache_root() -> Path:
+    explicit = os.environ.get("FVLAB_CACHE_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    if sys.platform == "win32":
+        cargo_tdir = os.environ.get("CARGO_TARGET_DIR", "").strip()
+        if cargo_tdir:
+            td = Path(cargo_tdir)
+            if td.drive and td.drive.upper() != "C:" and Path(f"{td.drive}/").exists():
+                return Path(f"{td.drive}/fvlab-cache")
+        if Path("E:/").exists():
+            return Path("E:/fvlab-cache")
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_app:
+            return Path(local_app) / "fvlab-cache"
+    elif sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "fvlab"
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg:
+        return Path(xdg) / "fvlab"
+    return Path.home() / ".cache" / "fvlab"
+
+
+def _ensure_elle_cli_jar() -> Path | None:
+    """Locate or auto-download and SHA-256-verify the standalone elle-cli JAR."""
+    override = os.environ.get("ELLE_CLI_JAR", "").strip()
+    if override and Path(override).is_file():
+        return Path(override).resolve()
+
+    elle_dir = _fvlab_cache_root() / "elle-cli"
+    jar_path = elle_dir / "target" / f"elle-cli-{_ELLE_CLI_VER}-standalone.jar"
+    if jar_path.is_file():
+        return jar_path
+
+    import hashlib
+    import urllib.request
+    import zipfile
+
+    elle_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = elle_dir / f"elle-cli-bin-{_ELLE_CLI_VER}.zip"
+    try:
+        if not zip_path.is_file():
+            print(
+                f"[下载] 首次运行正在拉取官方 elle-cli {_ELLE_CLI_VER} 独立包至 {elle_dir} ...",
+                flush=True,
+            )
+            req = urllib.request.Request(_ELLE_CLI_URL, headers={"User-Agent": "fvlab-runner"})
+            with urllib.request.urlopen(req, timeout=90) as resp, open(zip_path, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest().lower()
+        if digest != _ELLE_CLI_SHA256:
+            print(
+                f"[FAIL] elle-cli 校验和不匹配：期望 {_ELLE_CLI_SHA256}，实测 {digest}",
+                flush=True,
+            )
+            zip_path.unlink(missing_ok=True)
+            return None
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(elle_dir)
+    except Exception as exc:
+        print(f"[FAIL] 自动准备 elle-cli 失败: {exc}", flush=True)
+        return None
+    return jar_path if jar_path.is_file() else None
+
+
+def _run_elle_cli(
+    jar_path: Path,
+    model: str,
+    history_path: Path,
+    *,
+    consistency: str | None = None,
+) -> tuple[int, str]:
+    """Invoke `java -jar elle-cli.jar` natively or via WSL fallback; return (rc, stdout)."""
+    extra: list[str] = ["--model", model]
+    if consistency:
+        extra.extend(["-c", consistency])
+    extra.extend(["-v", "json"])
+
+    java = shutil.which("java")
+    if java:
+        proc = subprocess.run(
+            [java, "-jar", str(jar_path), *extra, str(history_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        out = (proc.stdout or "") + (proc.stderr or "")
+        return proc.returncode, out.strip()
+
+    if sys.platform == "win32":
+        wsl = shutil.which("wsl")
+        distro = _detect_preferred_wsl_distro(wsl) if wsl else None
+        if wsl and distro:
+            extra_sh = " ".join(extra)
+            script = (
+                'command -v java >/dev/null 2>&1 || exit 127; '
+                'jar_u=$(wslpath -u "$1") || exit 2; '
+                'hist_u=$(wslpath -u "$2") || exit 2; '
+                f'java -jar "$jar_u" {extra_sh} "$hist_u"'
+            )
+            proc = subprocess.run(
+                [wsl, "-d", distro, "--exec", "bash", "-lc", script, "_", str(jar_path), str(history_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            out = (proc.stdout or "") + (proc.stderr or "")
+            return proc.returncode, out.strip()
+
+    return 127, "未检测到 Java 运行时（请安装 JDK/JRE 21+）"
+
+
+def _check_04_conc(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    import json
+    import tempfile
+
+    meta = LAB_BY_ID["04-conc"]
+    lab_dir = ROOT / "labs" / "04-conc"
+    cargo = shutil.which("cargo")
+    if not cargo:
+        print("错误: 未在 PATH 中找到 `cargo`。")
+        return 2, {}
+
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a = any(t in ("A1", "A2") for t in active_tags)
+    want_b = any(t in ("B1", "B2") for t in active_tags)
+    want_c = any(t in ("C1", "C2") for t in active_tags)
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    clean_env["NO_COLOR"] = "1"
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    native_rc = 0
+    if only_set is None:
+        print("=== [1/4] 常规 std 模式编译与基础示例检查 (cargo test) ===", flush=True)
+        native_rc = _stream_run(
+            [cargo, "test", "--lib", "--", "--exact", "example::native_tests::example_0_native_oneshot_smoke"],
+            cwd=lab_dir,
+            env=clean_env,
+        )
+
+    loom_env = clean_env.copy()
+    prev_rf = loom_env.get("RUSTFLAGS", "").strip()
+    loom_env["RUSTFLAGS"] = f"{prev_rf} --cfg loom".strip()
+    loom_env["LOOM_LOCATION"] = "1"
+
+    loom_mut_env = clean_env.copy()
+    loom_mut_env["RUSTFLAGS"] = f"{prev_rf} --cfg loom --cfg fvlab_mutant".strip()
+
+    ex_loom_rc = 0
+    ex_elle_rc = 0
+    a1_rc = 0
+    a2_ok = True
+    b1_rc = 0
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    if only_set is None:
+        ex_loom_rc = _stream_run(
+            [cargo, "test", "--lib", "--", "--exact", "example::loom_proofs::example_0_loom_release_acquire"],
+            cwd=lab_dir,
+            env=loom_env,
+        )
+
+    if want_a:
+        hdr_a = (
+            "\n=== [单题] 任务 A - 内核引用计数 C11 弱内存序 (Loom) ==="
+            if only_set
+            else "\n=== [2/4] 任务 A - 内核引用计数 C11 弱内存序 (Loom) ==="
+        )
+        print(hdr_a, flush=True)
+        if only_set is None or "A1" in only_set:
+            print("--- [A1] 验证 kref_put_and_reclaim ---", flush=True)
+            a1_rc = _stream_run(
+                [
+                    cargo,
+                    "test",
+                    "--lib",
+                    "--",
+                    "--nocapture",
+                    "--exact",
+                    "specs::verify_loom_harnesses::verify_a1_kref_ordering",
+                ],
+                cwd=lab_dir,
+                env=loom_env,
+            )
+            if a1_rc == 0:
+                _emit("PASS", "A1", "Loom 全 C11 弱内存序交错通过：kref_put_and_reclaim 无因果竞争")
+            else:
+                _emit("FAIL", "A1", "Loom 检出 kref_put_and_reclaim 缺失 Release/Acquire 双边同步导致数据竞争")
+
+        if only_set is None or "A2" in only_set:
+            if has_active_todo(lab_dir / "src" / "task_a.rs", "FVLAB_TODO_A2"):
+                _emit("TODO", "A2", "请在 src/task_a.rs 中补全 loom_kref_no_uaf_race 模型桩")
+                a2_ok = False
+            else:
+                print("--- [A2] 验证 loom_kref_no_uaf_race ---", flush=True)
+                a2_rc = _stream_run(
+                    [
+                        cargo,
+                        "test",
+                        "--lib",
+                        "--",
+                        "--nocapture",
+                        "--exact",
+                        "task_a::proofs::loom_kref_no_uaf_race",
+                    ],
+                    cwd=lab_dir,
+                    env=loom_env,
+                )
+                if a2_rc == 0:
+                    mut_proc = subprocess.run(
+                        [
+                            cargo,
+                            "test",
+                            "--lib",
+                            "--",
+                            "--exact",
+                            "task_a::proofs::loom_kref_no_uaf_race",
+                        ],
+                        cwd=lab_dir,
+                        env=loom_mut_env,
+                        capture_output=True,
+                    )
+                    if mut_proc.returncode != 0:
+                        _emit("PASS", "A2", "loom_kref_no_uaf_race 通过交错穷举与半边屏障变异检定")
+                        a2_ok = True
+                    else:
+                        _emit(
+                            "FAIL",
+                            "A2",
+                            "loom_kref_no_uaf_race 未能捕获缺失 Acquire 屏障的变异体（需两线程均先 peek_payload 再递减回收）",
+                        )
+                        a2_ok = False
+                else:
+                    _emit("FAIL", "A2", "loom_kref_no_uaf_race 未通过 Loom 验证")
+                    a2_ok = False
+
+    if want_b:
+        hdr_b = (
+            "\n=== [单题] 任务 B - 无锁环形槽位 CAS 预留 (Loom) ==="
+            if only_set
+            else "\n=== [3/4] 任务 B - 无锁环形槽位 CAS 预留 (Loom) ==="
+        )
+        print(hdr_b, flush=True)
+        if only_set is None or "B1" in only_set:
+            print("--- [B1] 验证 try_reserve_slots ---", flush=True)
+            b1_rc = _stream_run(
+                [
+                    cargo,
+                    "test",
+                    "--lib",
+                    "--",
+                    "--nocapture",
+                    "--exact",
+                    "specs::verify_loom_harnesses::verify_b1_slot_reserve",
+                ],
+                cwd=lab_dir,
+                env=loom_env,
+            )
+            if b1_rc == 0:
+                _emit("PASS", "B1", "Loom 并发争用穷举通过：CAS 循环消除 TOCTOU 槽位超卖")
+            else:
+                _emit("FAIL", "B1", "Loom 检出 try_reserve_slots 在并发争用下超卖越界或返回错位")
+
+        if only_set is None or "B2" in only_set:
+            if has_active_todo(lab_dir / "src" / "task_b.rs", "FVLAB_TODO_B2"):
+                _emit("TODO", "B2", "请在 src/task_b.rs 中补全 loom_concurrent_slot_reserve 模型桩")
+                b2_ok = False
+            else:
+                print("--- [B2] 验证 loom_concurrent_slot_reserve ---", flush=True)
+                b2_rc = _stream_run(
+                    [
+                        cargo,
+                        "test",
+                        "--lib",
+                        "--",
+                        "--nocapture",
+                        "--exact",
+                        "task_b::proofs::loom_concurrent_slot_reserve",
+                    ],
+                    cwd=lab_dir,
+                    env=loom_env,
+                )
+                if b2_rc == 0:
+                    mut_proc = subprocess.run(
+                        [
+                            cargo,
+                            "test",
+                            "--lib",
+                            "--",
+                            "--exact",
+                            "task_b::proofs::loom_concurrent_slot_reserve",
+                        ],
+                        cwd=lab_dir,
+                        env=loom_mut_env,
+                        capture_output=True,
+                    )
+                    if mut_proc.returncode != 0:
+                        _emit("PASS", "B2", "loom_concurrent_slot_reserve 通过争用穷举与超卖变异检定")
+                        b2_ok = True
+                    else:
+                        _emit(
+                            "FAIL",
+                            "B2",
+                            "loom_concurrent_slot_reserve 争用强度或断言不足（需令两线程总请求量超过容量并校验不超卖）",
+                        )
+                        b2_ok = False
+                else:
+                    _emit("FAIL", "B2", "loom_concurrent_slot_reserve 未通过 Loom 验证")
+                    b2_ok = False
+
+    if want_c or only_set is None:
+        hdr_c = (
+            "\n=== [单题] 任务 C - Elle 黑盒并发历史依赖环检验 ==="
+            if only_set
+            else "\n=== [4/4] 任务 C - Elle 黑盒并发历史依赖环检验 ==="
+        )
+        if want_c:
+            print(hdr_c, flush=True)
+        jar_path = _ensure_elle_cli_jar()
+        if jar_path is None:
+            for tag in [t for t in ("C1", "C2") if only_set is None or t in only_set]:
+                _emit("FAIL", tag, "未能就绪 elle-cli 检验器 JAR")
+            c1_ok = False
+            c2_ok = False
+        else:
+            if only_set is None:
+                ex_rc, ex_out = _run_elle_cli(
+                    jar_path,
+                    "rw-register",
+                    lab_dir / "elle" / "example.edn",
+                    consistency="serializable",
+                )
+                if ex_rc != 0:
+                    print(ex_out, flush=True)
+                    ex_elle_rc = 1
+
+            tmp_base = _fvlab_cache_root() / "tmp"
+            tmp_base.mkdir(parents=True, exist_ok=True)
+            out_dir = Path(tempfile.mkdtemp(prefix="elle-04-", dir=str(tmp_base)))
+            try:
+                elle_export_env = clean_env.copy()
+                elle_export_env["FVLAB_ELLE_OUT_DIR"] = str(out_dir)
+
+                if only_set is None or "C1" in only_set:
+                    print("--- [C1] 生成并发双日志历史并送入 Elle (list-append) ---", flush=True)
+                    exp_c1_rc = _stream_run(
+                        [
+                            cargo,
+                            "test",
+                            "--lib",
+                            "--",
+                            "--nocapture",
+                            "--exact",
+                            "specs::verify_elle_export::verify_c1_export_dual_append_edn",
+                        ],
+                        cwd=lab_dir,
+                        env=elle_export_env,
+                    )
+                    c1_edn = out_dir / "c1_dual_append.edn"
+                    if exp_c1_rc != 0 or not c1_edn.is_file():
+                        _emit("FAIL", "C1", "run_atomic_dual_append 执行失败或触发双锁反序死锁")
+                        c1_ok = False
+                    else:
+                        print(c1_edn.read_text(encoding="utf-8"), end="", flush=True)
+                        e_rc, e_out = _run_elle_cli(jar_path, "list-append", c1_edn)
+                        print(e_out, flush=True)
+                        try:
+                            parsed = json.loads(e_out)
+                        except Exception:
+                            parsed = {}
+                        if e_rc == 0 and parsed.get("valid?") is True:
+                            _emit("PASS", "C1", "Elle (list-append) 检验通过：双日志事务满足严格可串行化")
+                            c1_ok = True
+                        else:
+                            anoms = parsed.get("anomaly-types") or ["cycle"]
+                            _emit("FAIL", "C1", f"Elle 检出并发双日志一致性违例环: {anoms}")
+                            c1_ok = False
+
+                if only_set is None or "C2" in only_set:
+                    if has_active_todo(lab_dir / "src" / "task_c.rs", "FVLAB_TODO_C2"):
+                        _emit("TODO", "C2", "请在 src/task_c.rs 中补全 build_rw_cycle_history_edn")
+                        c2_ok = False
+                    else:
+                        print("--- [C2] 校验自定义黑盒历史并送入 Elle (rw-register) ---", flush=True)
+                        exp_c2_rc = _stream_run(
+                            [
+                                cargo,
+                                "test",
+                                "--lib",
+                                "--",
+                                "--nocapture",
+                                "--exact",
+                                "specs::verify_elle_export::verify_c2_export_rw_cycle_edn",
+                            ],
+                            cwd=lab_dir,
+                            env=elle_export_env,
+                        )
+                        c2_edn = out_dir / "c2_rw_cycle.edn"
+                        if exp_c2_rc != 0 or not c2_edn.is_file():
+                            _emit("FAIL", "C2", "build_rw_cycle_history_edn 返回的 EDN 格式或微操作不合法")
+                            c2_ok = False
+                        else:
+                            print(c2_edn.read_text(encoding="utf-8").rstrip() + "\n", flush=True)
+                            e_rc, e_out = _run_elle_cli(
+                                jar_path,
+                                "rw-register",
+                                c2_edn,
+                                consistency="serializable",
+                            )
+                            print(e_out, flush=True)
+                            try:
+                                parsed = json.loads(e_out)
+                            except Exception:
+                                parsed = None
+                            if (
+                                isinstance(parsed, dict)
+                                and parsed.get("valid?") is False
+                                and bool(parsed.get("anomaly-types"))
+                            ):
+                                anoms = parsed["anomaly-types"]
+                                _emit("PASS", "C2", f"Elle 成功捕获你构造的寄存器读写依赖环: {anoms}")
+                                c2_ok = True
+                            elif isinstance(parsed, dict) and parsed.get("valid?") is True:
+                                _emit("FAIL", "C2", "该历史是合法可串行化的（valid?: true），未能构成读写依赖环")
+                                c2_ok = False
+                            else:
+                                _emit("FAIL", "C2", "Elle 未能解析该 EDN 历史，请检查括号与关键字拼写")
+                                c2_ok = False
+            finally:
+                shutil.rmtree(out_dir, ignore_errors=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        native_rc == 0
+        and ex_loom_rc == 0
+        and ex_elle_rc == 0
+        and a1_rc == 0
+        and a2_ok
+        and b1_rc == 0
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
     "03-bmc": _check_03_bmc,
+    "04-conc": _check_04_conc,
 }
 
 

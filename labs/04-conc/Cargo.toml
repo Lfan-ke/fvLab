@@ -1,0 +1,10 @@
+[package]
+name = "lab04_conc"
+version = "0.1.0"
+edition = "2024"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(loom)', 'cfg(fvlab_mutant)'] }
+
+[target.'cfg(loom)'.dependencies]
+loom = { version = "0.7" }
