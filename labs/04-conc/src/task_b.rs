@@ -33,6 +33,7 @@ pub fn try_reserve_slots(ring: &SlotCounter, count: usize) -> Option<usize> {
 
     #[cfg(not(fvlab_mutant))]
     {
+        // ===== 01 BEGIN =====
         let mut cur = ring.used.load(Ordering::Relaxed);
         loop {
             if count > ring.cap.saturating_sub(cur) {
@@ -49,9 +50,57 @@ pub fn try_reserve_slots(ring: &SlotCounter, count: usize) -> Option<usize> {
                 Err(actual) => cur = actual,
             }
         }
+        // ===== 01 END =====
+
+        // ===== HB 02 BEGIN =====
+        // HB Hint（Rust 标准库函数式组合子 `fetch_update`）：
+        // 内部等价展开为 `compare_exchange_weak` 循环；闭包返回 `Some(next)` 时尝试 CAS 更新并返回 `Ok(old)`，
+        // 闭包返回 `None` 时立即中止循环返回 `Err(cur)`，四行即可零样板完成无溢出预留。
+        // ring.used
+        //     .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |cur| {
+        //         (count <= ring.cap.saturating_sub(cur)).then(|| cur + count)
+        //     })
+        //     .ok()
+        // ===== HB 02 END =====
+
+        // ===== HB 03 BEGIN =====
+        // HB Hint（强 CAS `compare_exchange` + `checked_add` 显式防算术上溢）：
+        // 在 RISC-V（`lr.d`/`sc.d`）与 ARM64（`ldxr`/`stxr`）上，强 `compare_exchange` 遇到伪失败会在硬件层内层重试，
+        // 而外层本身已是重试循环时优先用 `01` 的 `compare_exchange_weak` 可省掉一层嵌套跳转。
+        // let mut cur = ring.used.load(Ordering::Acquire);
+        // loop {
+        //     let next = cur.checked_add(count).filter(|&n| n <= ring.cap)?;
+        //     match ring.used.compare_exchange(cur, next, Ordering::AcqRel, Ordering::Acquire) {
+        //         Ok(_) => return Some(cur),
+        //         Err(actual) => cur = actual,
+        //     }
+        // }
+        // ===== HB 03 END =====
+
+        // ===== HB 04 BEGIN =====
+        // HB Hint（C11 单变量修改序一致性：为什么此处全 `Relaxed` 在 Loom 下也能过，什么时候必须升级？）：
+        // C11 保证同一个原子变量上的所有 RMW（CAS）严格排成一条全序链，绝不会让两个线程对同一个 `cur` 同时 CAS 成功；
+        // 因此若仅分配单调递增且永不回收的槽位下标，`Relaxed` 已无超卖；但若槽位是环形复用的（消费者退还 `used`），
+        // 就必须像 `01` 那样用 `Acquire`/`AcqRel` 防止新生产者写槽位漂移到旧消费者读完之前！
+        // let mut cur = ring.used.load(Ordering::Relaxed);
+        // while count <= ring.cap.saturating_sub(cur) {
+        //     match ring.used.compare_exchange_weak(
+        //         cur,
+        //         cur + count,
+        //         Ordering::Relaxed,
+        //         Ordering::Relaxed,
+        //     ) {
+        //         Ok(_) => return Some(cur),
+        //         Err(actual) => cur = actual,
+        //     }
+        // }
+        // None
+        // ===== HB 04 END =====
     }
 }
 
+// HB Hint：`try_reserve_slots` 同样遵循“一份源码双模切换”——生产构建走零开销 `std::sync::atomic`，
+// 开启 `--cfg loom` 时下方模型桩才参与编译，把上方同一份函数直接切入 Loom 调度器穷举线程抢占交错。
 #[cfg(all(test, loom))]
 #[allow(unused_imports)]
 mod proofs {

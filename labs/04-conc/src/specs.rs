@@ -1,8 +1,16 @@
 //! 只读公共同步原语适配层、被测内核模型定义与权威验收桩（请勿修改本文件）。
 
-/// 双轨并发原语：
-/// - 常规编译时零开销映射到 `std::sync` / `std::thread`；
-/// - 开启 `--cfg loom` 时自动切至 `loom` 的 C11 弱内存模型与因果借用检查器。
+/// 双轨并发原语门面（Zero-Cost Dual-Mode Facade）：
+/// - 常规编译（`not(loom)`）时直接重导出 `std::sync` / `std::thread`，配合 `Cargo.toml` 中的
+///   `[target.'cfg(loom)'.dependencies]`，生产构建连 `loom` 包都不会拉取或链接，二进制零额外字节；
+/// - 开启 `RUSTFLAGS="--cfg loom"` 时，**同一份业务源码**原地切至 `loom` 的单核协程调度器与 C11 因果向量时钟。
+///
+/// HB Hint（为什么既不“复制一份代码改成 loom 测”，也不“生产环境直跑 loom”）：
+/// 1. 若复制一份副本改成 `loom::sync::Arc` 去测，一旦日后生产代码改了内存序而副本漏改，就会代码漂移产生假绿；
+/// 2. `loom` 为穷举弱内存序把多线程接管为协程切换并维护历史修改序，比硬件原子指令慢数百倍，仅用于验证期状态搜索；
+/// 3. `std` 与 `loom` 唯一有签名差异的原语是 `UnsafeCell`：`std` 用裸 `.get()`，而 `loom` 必须用闭包
+///    `.with(|p| ...)` / `.with_mut(|p| ...)` 卡住读写起止时机来判数据竞争。下方在 `not(loom)` 分支用
+///    `#[inline(always)]` 将 `.with` / `.with_mut` 直接转发给 `self.0.get()`，生产编译完全内联消除，零多余指令。
 #[cfg(loom)]
 pub mod sync {
     pub use loom::cell::UnsafeCell;
@@ -21,14 +29,17 @@ pub mod sync {
     pub struct UnsafeCell<T>(std::cell::UnsafeCell<T>);
 
     impl<T> UnsafeCell<T> {
+        #[inline(always)]
         pub fn new(data: T) -> Self {
             Self(std::cell::UnsafeCell::new(data))
         }
 
+        #[inline(always)]
         pub fn with<R>(&self, f: impl FnOnce(*const T) -> R) -> R {
             f(self.0.get())
         }
 
+        #[inline(always)]
         pub fn with_mut<R>(&self, f: impl FnOnce(*mut T) -> R) -> R {
             f(self.0.get())
         }

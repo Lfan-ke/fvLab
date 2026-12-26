@@ -34,7 +34,7 @@ pub fn kref_put_and_reclaim(obj: &KernelObj) -> Option<u64> {
 
     #[cfg(not(fvlab_mutant))]
     {
-        // let prev = obj.refcnt.fetch_sub(1, Ordering::Relaxed);
+        // ===== 01 BEGIN =====
         let prev = obj.refcnt.fetch_sub(1, Ordering::AcqRel);
         if prev != 1 {
             return None;
@@ -45,9 +45,70 @@ pub fn kref_put_and_reclaim(obj: &KernelObj) -> Option<u64> {
             v
         });
         Some(val)
+        // ===== 01 END =====
+
+        // ===== HB 02 BEGIN =====
+        // HB Hint（Linux refcount_dec_and_test 与 Rust std::sync::Arc::drop 标准热路径优化）：
+        // 非最后持有者只需 `Release` 把自己此前对 payload 的读写推出去，完全没必要承担 `Acquire` 开销；
+        // 只有观测到 `prev == 1` 的唯一最后回收者才补一条 `fence(Ordering::Acquire)`，在 ARM64/RISC-V 多核高争用下更省屏障。
+        // let prev = obj.refcnt.fetch_sub(1, Ordering::Release);
+        // if prev != 1 {
+        //     return None;
+        // }
+        // atomic::fence(Ordering::Acquire);
+        // Some(obj.payload.with_mut(|ptr| unsafe {
+        //     let v = *ptr;
+        //     *ptr = 0;
+        //     v
+        // }))
+        // ===== HB 02 END =====
+
+        // ===== HB 03 BEGIN =====
+        // HB Hint（C11 Release-Sequence 同变量 Load-Acquire 闭环）：
+        // 不用独立 `fence(Acquire)`，而是在 `prev == 1` 分支对同一个原子变量 `obj.refcnt` 做一次 `load(Ordering::Acquire)`；
+        // 因所有前序递减均构成 `refcnt` 修改序上的 Release Sequence，该 Acquire 读同样能合法汇合全部前序线程的因果时钟。
+        // if obj.refcnt.fetch_sub(1, Ordering::Release) != 1 {
+        //     return None;
+        // }
+        // let _ = obj.refcnt.load(Ordering::Acquire);
+        // Some(obj.payload.with_mut(|ptr| unsafe {
+        //     core::mem::replace(&mut *ptr, 0)
+        // }))
+        // ===== HB 03 END =====
+
+        // ===== HB 04 BEGIN =====
+        // HB Hint（按计数值分级设序的 CAS 循环，常见于需同时防 0 下溢或配合 Weak 弱引用升级的内核句柄表）：
+        // `cur > 1` 时仅需 `Release`；`cur == 1` 归零拍才升级为 `AcqRel` 获取独占销毁权。
+        // let mut cur = obj.refcnt.load(Ordering::Relaxed);
+        // loop {
+        //     assert!(cur >= 1, "kref underflow");
+        //     let success_ord = if cur == 1 { Ordering::AcqRel } else { Ordering::Release };
+        //     match obj.refcnt.compare_exchange_weak(cur, cur - 1, success_ord, Ordering::Relaxed) {
+        //         Ok(_) if cur == 1 => {
+        //             return Some(obj.payload.with_mut(|ptr| unsafe {
+        //                 core::mem::replace(&mut *ptr, 0)
+        //             }));
+        //         }
+        //         Ok(_) => return None,
+        //         Err(actual) => cur = actual,
+        //     }
+        // }
+        // ===== HB 04 END =====
+
+        // ===== HB 05 BEGIN =====
+        // HB Hint（全局顺序一致性 `SeqCst` 兜底对照）：
+        // 语义必然正确（`SeqCst` 强于 `AcqRel`），但在 x86-64/ARM64 上会比 `01`/`HB 02` 多付出全局总序屏障成本。
+        // (obj.refcnt.fetch_sub(1, Ordering::SeqCst) == 1).then(|| {
+        //     obj.payload.with_mut(|ptr| unsafe { core::mem::replace(&mut *ptr, 0) })
+        // })
+        // ===== HB 05 END =====
     }
 }
 
+// HB Hint：为什么这里要加 `#[cfg(all(test, loom))]`？
+// 上方的 `kref_put_and_reclaim` 只写一份源码，借助 `specs::sync` 同时服务生产环境（`std::sync` 原生硬件原子指令）
+// 与验证环境（`loom::sync`）；而下方的 `loom::model` 检验入口仅在传入 `RUSTFLAGS="--cfg loom"` 时才编译激活，
+// 配合 `Cargo.toml` 的 `[target.'cfg(loom)'.dependencies]`，确保日常生产构建连 `loom` 依赖都不会链接。
 #[cfg(all(test, loom))]
 #[allow(unused_imports)]
 mod proofs {

@@ -2,6 +2,12 @@
 ;; 可直接用命令行检验：
 ;;   java -jar elle-cli.jar --model rw-register -c serializable elle/example.edn
 ;;
+;; HB Hint（EDN 语法与并发黑匣子笔录心智）：
+;;   EDN（Extensible Data Notation）是 Clojure 生态的数据交换格式，地位等价于 JSON（elle-cli 同样支持 .json）。
+;;   不同于单线程类似于 Scene/Story/Event 的测试（给定顺序就只有唯一标准输出），多核并发下合法交错结果不止一种；
+;;   因此黑盒并发测试不在测试前写死标准答案，而是录下每个进程进入调用（:invoke）与拿到返回（:ok）的真实事件流，
+;;   由 Elle 事后反推是否存在至少一条无矛盾的全局串行顺序（无依赖环即合法，有环必存在并发隔离缺陷）。
+;;
 ;; 字段说明：
 ;;   :index   全局递增日志序号（0, 1, 2, ...）
 ;;   :type    :invoke 表示系统调用/事务发起（此时读结果未知，必须填 nil）

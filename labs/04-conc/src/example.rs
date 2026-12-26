@@ -1,5 +1,9 @@
 //! 只读参考示例：演示如何使用 `specs::sync` 双轨原语编写既能跑常规 `cargo test`、
 //! 又能在 `RUSTFLAGS="--cfg loom"` 下穷举全部 C11 弱内存序交错的无锁单次发布槽。
+//!
+//! HB Hint：从第一天起就对着 `crate::specs::sync::*` 只写这一份生产源码——
+//! 平时编译它是 100% 零开销的原生硬件原子指令；一旦敲下 `RUSTFLAGS="--cfg loom" cargo test`，
+//! 同一份函数代码不改一行字，自己就躺上了 C11 弱内存序手术台接受全交错检验。
 
 use crate::specs::sync::{Arc, AtomicBool, Ordering, UnsafeCell, thread};
 
