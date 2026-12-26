@@ -18,7 +18,7 @@ pub fn pipe_push(ring: &mut PipeRing, byte: u8) -> bool {
     }
     let idx = ring.write_pos;
     ring.slots[idx] = byte;
-    ring.write_pos = if ring.write_pos + 1 > PIPE_CAP {
+    ring.write_pos = if ring.write_pos + 1 >= PIPE_CAP {
         0
     } else {
         ring.write_pos + 1
@@ -44,6 +44,24 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(7)]
     fn proof_pipe_ring_fifo() {
-        assert!(false, "FVLAB_TODO_A2: implement 6-step symbolic PipeRing equivalence harness");
+        // assert!(false, "FVLAB_TODO_A2: implement 6-step symbolic PipeRing equivalence harness");
+        let mut ring = PipeRing::new();
+        let mut model = RefFifo::new();
+
+        for _ in 0..6 {
+            let op: PipeOp = kani::any();
+            match op {
+                PipeOp::Push(b) => {
+                    let pushed = pipe_push(&mut ring, b);
+                    let expected = model.push(b);
+                    assert_eq!(pushed, expected);
+                }
+                PipeOp::Pop => {
+                    let popped = pipe_pop(&mut ring);
+                    let expected = model.pop();
+                    assert_eq!(popped, expected);
+                }
+            }
+        }
     }
 }

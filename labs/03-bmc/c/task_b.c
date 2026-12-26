@@ -17,12 +17,11 @@
  * 返回值：本次实际写入的字节数 `n`（`0 <= n <= C_RING_CAP - 旧 len`）。
  */
 uint32_t c_ring_write_batch(struct c_ring *r, const uint8_t *src, uint32_t count) {
-    uint32_t n = count;
-    if (r->len + count > C_RING_CAP) {
-        n = C_RING_CAP - r->len;
-    }
-    for (uint32_t i = 0u; i < n; i++) {
-        uint32_t slot = (r->head + r->len + i) & C_RING_CAP;
+    uint32_t avail = C_RING_CAP - r->len;
+    uint32_t n = count < avail ? count : avail;
+    for (uint32_t i = 0u; i < n; i++)
+    {
+        uint32_t slot = (r->head + r->len + i) & (C_RING_CAP - 1u);
         r->buf[slot] = src[i];
     }
     r->len += n;
@@ -42,5 +41,30 @@ uint32_t c_ring_write_batch(struct c_ring *r, const uint8_t *src, uint32_t count
  *    - 对 `0 <= i < written` 的每个字节，`c_ring_at(&r, old_len + i) == src[i]`。
  */
 void cbmc_harness_write_batch(void) {
-    assert(0 && "FVLAB_TODO_B2: implement CBMC harness for c_ring_write_batch");
+    // assert(0 && "FVLAB_TODO_B2: implement CBMC harness for c_ring_write_batch");
+    struct c_ring r;
+    for (uint32_t i = 0u; i < C_RING_CAP; i++)
+    {
+        r.buf[i] = nondet_u8();
+    }
+    r.head = nondet_u32();
+    r.len = nondet_u32();
+    __CPROVER_assume(r.head < C_RING_CAP && r.len <= C_RING_CAP);
+
+    uint8_t src[C_RING_CAP];
+    for (uint32_t i = 0u; i < C_RING_CAP; i++)
+    {
+        src[i] = nondet_u8();
+    }
+    uint32_t count = nondet_u32();
+
+    uint32_t old_len = r.len;
+    uint32_t written = c_ring_write_batch(&r, src, count);
+
+    assert(written <= C_RING_CAP - old_len);
+    assert(r.len == old_len + written);
+    for (uint32_t i = 0u; i < written; i++)
+    {
+        assert(c_ring_at(&r, old_len + i) == src[i]);
+    }
 }
