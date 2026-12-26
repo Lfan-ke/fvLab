@@ -1,5 +1,7 @@
 //! 任务 D：使用 `Stateright` Actor 网络与 `LinearizabilityTester` 穷举主从复制寄存器的严格线性一致性。
 //! 本文件需完成：replica_on_msg（D1）、verify_linearizable_register（D2）。
+//!
+//! Leo Note：D 同样是对核心协议做简化抽象建模并由底层 BFS 检索，但从 C 的单节点内部交错升级为多节点/多 Actor 并发交互与网络消息乱序重排。
 
 use std::borrow::Cow;
 
@@ -57,7 +59,7 @@ pub fn replica_on_msg(
             #[cfg(not(fvlab_mutant))]
             {
                 // BUG: 备节点尚未确认同步就提前向客户端宣称写入完成！
-                o.send(src, RegisterMsg::PutOk(req_id));
+                // o.send(src, RegisterMsg::PutOk(req_id));
             }
         }
         RegisterMsg::Put(_, _) => {}
@@ -76,8 +78,9 @@ pub fn replica_on_msg(
             );
         }
         RegisterMsg::Internal(ReplMsg::SyncAck { req_id, client }) if id == actor.primary_id => {
-            let _ = (req_id, client);
+            // let _ = (req_id, client);
             // 修复上方提前回复缺陷后，请在此处向 `client` 发送 `RegisterMsg::PutOk(req_id)`
+            o.send(client, RegisterMsg::PutOk(req_id));
         }
         RegisterMsg::Internal(_) | RegisterMsg::PutOk(_) | RegisterMsg::GetOk(_, _) => {}
     }
@@ -90,8 +93,11 @@ pub fn replica_on_msg(
 /// 2. 调用 `let checker = model.checker().spawn_bfs().join();`；
 /// 3. 调用 `checker.assert_properties();` 并返回 `checker.unique_state_count()`。
 pub fn verify_linearizable_register() -> usize {
-    let _ = build_replicated_reg_model;
-    panic!("FVLAB_TODO_D2: run build_replicated_reg_model().checker().spawn_bfs().join(), assert_properties(), and return unique_state_count()");
+    let _model = build_replicated_reg_model();
+    // panic!("FVLAB_TODO_D2: run build_replicated_reg_model().checker().spawn_bfs().join(), assert_properties(), and return unique_state_count()");
+    let checker = _model.checker().spawn_bfs().join();
+    checker.assert_properties();
+    checker.unique_state_count()
 }
 
 #[cfg(test)]

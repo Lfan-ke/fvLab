@@ -1,5 +1,8 @@
 //! 任务 C：使用 Rust `Stateright` 状态机模型检验器穷举内核页缓存异步回写（Writeback）与 `fsync` 交错。
 //! 本文件需完成：apply_cache_op（C1）、check_page_cache_fsync_safety（C2）。
+//!
+//! Leo Note：本阶的模型检验并非把完整生产源码自动编译为状态机，而是先做抽象简化建模（浓缩为纯状态转移），
+//! 再交由框架执行 BFS 全可达状态检索（区别于 Kani/Loom/MadSim 靠条件编译零侵入直测生产代码）；其中 C 聚焦单节点内部事件交错。
 
 use crate::specs::{CacheOp, PageCacheModel, PageCacheState};
 #[allow(unused_imports)]
@@ -40,7 +43,8 @@ pub fn apply_cache_op(last: &PageCacheState, op: CacheOp) -> PageCacheState {
                 #[cfg(not(fvlab_mutant))]
                 {
                     // BUG: 未核对刷盘期间 `next.mem_ver` 是否已被后续 `UserWrite` 推进！
-                    next.dirty = false;
+                    // next.dirty = false;
+                    next.dirty = next.mem_ver != flushed_ver;
                 }
             }
         }
@@ -59,8 +63,11 @@ pub fn apply_cache_op(last: &PageCacheState, op: CacheOp) -> PageCacheState {
 /// 3. 调用 `checker.assert_properties();` 验证所有安全性（Safety）与可达性（Sometimes）属性；
 /// 4. 返回 `checker.unique_state_count()`（应大于 `10`）。
 pub fn check_page_cache_fsync_safety() -> usize {
-    let _ = PageCacheModel { max_writes: 3 };
-    panic!("FVLAB_TODO_C2: run Stateright spawn_bfs() on PageCacheModel, assert_properties(), and return unique_state_count()");
+    let _model = PageCacheModel { max_writes: 3 };
+    // panic!("FVLAB_TODO_C2: run Stateright spawn_bfs() on PageCacheModel, assert_properties(), and return unique_state_count()");
+    let checker = _model.checker().spawn_bfs().join();
+    checker.assert_properties();
+    checker.unique_state_count()
 }
 
 #[cfg(test)]
