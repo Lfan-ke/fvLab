@@ -29,13 +29,39 @@ pub async fn client_call_with_retry(
 
     // BUG: 只发了一次且没有用 `timeout(rto, ...)` 包裹接收，也没核对 `ack_id == req_id`！
     // 一旦该包在 35% 丢包网络中丢失，客户端永久挂起，MadSim 立即判定死锁！
-    let _ = rto;
+    // let _ = rto;
+    // let pkt = encode_add_req(req_id, delta);
+    // ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
+    // let mut buf = [0u8; 32];
+    // let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;
+    // let (_ack_id, total) = decode_add_ack(&buf[..n])?;
+    // Some(total)
+
     let pkt = encode_add_req(req_id, delta);
-    ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
     let mut buf = [0u8; 32];
-    let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;
-    let (_ack_id, total) = decode_add_ack(&buf[..n])?;
-    Some(total)
+
+    for _ in 0..max_attempts {
+        ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;
+
+        let outcome = timeout(rto, async {
+            loop {
+                let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;
+                let (ack_id, total) = decode_add_ack(&buf[..n])?;
+                if ack_id == req_id {
+                    return Some(total);
+                }
+                // 旧 ACK：忽略，继续在当前轮剩余时间内等
+            }
+        })
+        .await;
+
+        match outcome {
+            Ok(Some(total)) => return Some(total),
+            _ => continue,
+        }
+    }
+
+    None
 }
 
 /// A2: 实现服务端幂等累加——防止“请求已执行、回程 ACK 丢包”触发的客户端重传重复扣款。
@@ -54,8 +80,15 @@ pub fn server_apply_idempotent(state: &mut DedupServerState, req_id: u64, delta:
     #[cfg(not(fvlab_mutant))]
     {
         // BUG: 未检查 `state.seen`，每次收到重传包都重复累加 `delta`！
-        let _ = req_id;
+        // let _ = req_id;
+        // state.total += delta;
+        // state.total
+
+        if let Some(&cached) = state.seen.get(&req_id) {
+            return cached;
+        }
         state.total += delta;
+        state.seen.insert(req_id, state.total);
         state.total
     }
 }
@@ -77,6 +110,24 @@ mod proofs {
     ///    断言返回序列严格等于 `vec![10, 30, 60, 100, 150]`。
     #[test]
     fn sim_lossy_rpc_seed_sweep() {
-        panic!("FVLAB_TODO_A3: sweep seeds 1..=8 with 35% packet loss and assert exact cumulative totals");
+        // panic!("FVLAB_TODO_A3: sweep seeds 1..=8 with 35% packet loss and assert exact cumulative totals");
+        for seed in 1..=8u64 {
+            let mut cfg = Config::default();
+            cfg.net.packet_loss_rate = 0.35;
+            let mut rt = Runtime::with_seed_and_config(seed, cfg);
+            rt.set_time_limit(Duration::from_secs(30));
+
+            let result = rt.block_on(async {
+                run_add_cluster_session(&[10, 20, 30, 40, 50]).await
+            });
+
+            assert_eq!(
+                result,
+                vec![10, 30, 60, 100, 150],
+                "seed {} produced wrong cumulative totals: {:?}",
+                seed,
+                result
+            );
+        }
     }
 }

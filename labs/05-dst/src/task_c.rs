@@ -7,8 +7,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[allow(unused_imports)]
-use crate::specs::sim::rand_below;
-use crate::specs::{DurableWal, VolatileNodeMem};
+use crate::specs::sim::rand_below;  // 受控确定性随机数 - 在 --cfg madsim 下它直通 madsim::rand::thread_rng().gen_range(0..bound)，也就是完全绑定到当前 Runtime 的 seed
+use crate::specs::{
+    DurableWal,    // 模拟“持久化介质上的预写日志 - 它和 Handle::kill(id) 的语义配合：kill 会清空节点的易失内存，但不会清 DurableWal，所以 kill + restart 后还能从 WAL 回放恢复。
+    VolatileNodeMem     // 模拟节点上的易失内存状态，kill 时会整个被销毁。
+};
 
 /// C1: 消除调度计划生成函数中的两处宿主非确定性污染，通过 `Runtime::check_determinism` 双跑逐比特校验。
 ///
@@ -19,7 +22,7 @@ use crate::specs::{DurableWal, VolatileNodeMem};
 ///   计算延迟 `base_ms + weight * 5 + jitter`，收集为 `Vec<(u32, u64)>` 返回。
 pub fn deterministic_batch_plan(targets: &[(u32, u64)], base_ms: u64) -> Vec<(u32, u64)> {
     // BUG 1: `HashMap` 遍历序并非按 `node_id` 升序规范排列，且依赖线程随机哈希种子！
-    let mut table = HashMap::new();
+    let mut table = BTreeMap::new();  // HashMap::new();
     for &(node_id, weight) in targets {
         table.insert(node_id, weight);
     }
@@ -27,17 +30,18 @@ pub fn deterministic_batch_plan(targets: &[(u32, u64)], base_ms: u64) -> Vec<(u3
     let mut out = Vec::with_capacity(table.len());
     for (node_id, weight) in table {
         // BUG 2: 读取宿主物理墙钟（及线程栈地址熵）干扰伪随机调用轨迹与抖动值，彻底破坏单种子可重放性！
-        let ticks = (SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64
-            / 100)
-            ^ ((&out as *const _ as usize as u64) >> 6);
-        let jitter = if ticks.is_multiple_of(2) {
-            rand_below(10)
-        } else {
-            ticks % 10
-        };
+        // let ticks = (SystemTime::now()
+        //     .duration_since(UNIX_EPOCH)
+        //     .unwrap_or_default()
+        //     .as_nanos() as u64
+        //     / 100)
+        //     ^ ((&out as *const _ as usize as u64) >> 6);
+        // let jitter = if ticks.is_multiple_of(2) {
+        //     rand_below(10)
+        // } else {
+        //     ticks % 10
+        // };
+        let jitter = rand_below(10);
         out.push((node_id, base_ms + weight * 5 + jitter));
     }
     out
@@ -57,11 +61,19 @@ pub fn wal_handle_and_recover(
     incoming: Option<(u32, u64)>,
 ) -> BTreeMap<u32, u64> {
     // BUG 1: 重启后未从 `wal.replay_entries()` 回放恢复历史键值！
-    let _ = wal;
-    mem_state.recovered = true;
+    // let _ = wal;
+    // mem_state.recovered = true;
+    if !mem_state.recovered {
+        for (k, v) in wal.replay_entries() {
+            mem_state.kv.insert(k, v);
+        }
+        mem_state.recovered = true;
+    }
 
     // BUG 2: 只写了易失内存 `mem_state.kv`，未先调用 `wal.append(key, val)` 落盘！
     if let Some((key, val)) = incoming {
+        // mem_state.kv.insert(key, val);
+        wal.append(key, val);
         mem_state.kv.insert(key, val);
     }
     mem_state.kv.clone()
