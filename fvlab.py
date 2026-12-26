@@ -201,14 +201,39 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/05-dst",
         "tools": "MadSim",
         "dimension": "确定性离散事件仿真与异步故障注入",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "04-conc（真实异步网络、定时器与操作系统调度具有强非确定性）",
         "goal": (
-            "用 MadSim 接管异步调度、虚拟时钟与网络通道，把丢包、乱序、分区与重启"
-            "收束到单个整数种子之下，让偶发异步故障每次运行百分百原样重放。"
+            "用 MadSim 接管异步调度、虚拟时钟与网络通道，把丢包重传幂等、分区脑裂栅栏、"
+            "非确定性污染检测与节点断电重启 WAL 恢复全部收束到单个整数种子之下。"
         ),
         "mbt_note": "以确定性系统仿真补齐形式化证明之外的工程复现手段。",
+        "examples": [
+            ("example.rs", "labs/05-dst/src/example.rs"),
+        ],
+        "edit_files": [
+            "labs/05-dst/src/task_a.rs",
+            "labs/05-dst/src/task_b.rs",
+            "labs/05-dst/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/05-dst/src/example.rs",
+            "labs/05-dst/src/specs.rs",
+        ],
+        "targets": [
+            ("A1", "labs/05-dst/src/task_a.rs", "client_call_with_retry"),
+            ("A2", "labs/05-dst/src/task_a.rs", "server_apply_idempotent"),
+            ("A3", "labs/05-dst/src/task_a.rs", "sim_lossy_rpc_seed_sweep"),
+            ("B1", "labs/05-dst/src/task_b.rs", "storage_accept_fenced_write"),
+            ("B2", "labs/05-dst/src/task_b.rs", "sim_partition_zombie_leader"),
+            ("C1", "labs/05-dst/src/task_c.rs", "deterministic_batch_plan"),
+            ("C2", "labs/05-dst/src/task_c.rs", "wal_handle_and_recover"),
+        ],
+        "target_deps": {
+            "A3": ["A1", "A2", "A3"],
+            "B2": ["B1", "B2"],
+        },
     },
     {
         "num": 6,
@@ -583,6 +608,140 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "    \"{:index 2, :type :ok,     :process 0, :f :txn, :value [[:w :x 1] [:r :y nil]]}\",\n"
             "    \"{:index 3, :type :ok,     :process 1, :f :txn, :value [[:w :y 1] [:r :x nil]]}\",\n"
             "].join(\"\\n\") + \"\\n\"\n"
+            "```",
+        ),
+    },
+    "05-dst": {
+        "a1": (
+            "外层循环最多重试 `max_attempts` 次：每次 `send_to` 后，用 `timeout(rto, async { loop { ... } }).await` "
+            "（或循环 `timeout`）持续丢弃 `ack_id != req_id` 的过期旧 ACK，直到拿到 `ack_id == req_id` 或单轮超时。",
+            "在 `client_call_with_retry` 的 `#[cfg(not(fvlab_mutant))]` 分支中：\n\n"
+            "```rust\n"
+            "let pkt = encode_add_req(req_id, delta);\n"
+            "let mut buf = [0u8; 32];\n"
+            "for _ in 0..max_attempts {\n"
+            "    ep.send_to(srv, RPC_TAG, &pkt).await.ok()?;\n"
+            "    let wait_match = async {\n"
+            "        loop {\n"
+            "            let (n, _) = ep.recv_from(RPC_TAG, &mut buf).await.ok()?;\n"
+            "            if let Some((ack_id, total)) = decode_add_ack(&buf[..n]) {\n"
+            "                if ack_id == req_id {\n"
+            "                    return Some(total);\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    };\n"
+            "    if let Ok(Some(total)) = timeout(rto, wait_match).await {\n"
+            "        return Some(total);\n"
+            "    }\n"
+            "}\n"
+            "None\n"
+            "```",
+        ),
+        "a2": (
+            "先在 `state.seen`（`BTreeMap<u64, u64>`）中查找 `req_id`：命中则直接返回缓存值，未命中才累加 `state.total += delta` 并插入 `state.seen`。",
+            "在 `server_apply_idempotent(state, req_id, delta)` 中：\n\n"
+            "```rust\n"
+            "if let Some(&saved) = state.seen.get(&req_id) {\n"
+            "    return saved;\n"
+            "}\n"
+            "state.total += delta;\n"
+            "state.seen.insert(req_id, state.total);\n"
+            "state.total\n"
+            "```",
+        ),
+        "a3": (
+            "遍历 `for seed in 1..=8u64`，在 `cfg.net.packet_loss_rate = 0.35` 的 `Runtime::with_seed_and_config(seed, cfg)` 中运行 "
+            "`run_add_cluster_session(&[10, 20, 30, 40, 50]).await` 并断言结果等于 `vec![10, 30, 60, 100, 150]`。",
+            "在 `sim_lossy_rpc_seed_sweep()` 中：\n\n"
+            "```rust\n"
+            "for seed in 1..=8u64 {\n"
+            "    let mut cfg = Config::default();\n"
+            "    cfg.net.packet_loss_rate = 0.35;\n"
+            "    let mut rt = Runtime::with_seed_and_config(seed, cfg);\n"
+            "    rt.set_time_limit(Duration::from_secs(30));\n"
+            "    let out = rt.block_on(run_add_cluster_session(&[10, 20, 30, 40, 50]));\n"
+            "    assert_eq!(out, vec![10, 30, 60, 100, 150], \"mismatch on seed {seed}\");\n"
+            "}\n"
+            "```",
+        ),
+        "b1": (
+            "比较 `epoch` 与 `store.max_epoch`：小于最高纪元时拒绝（返回 `false`），大于等于时更新纪元与值并返回 `true`。",
+            "在 `storage_accept_fenced_write(store, epoch, value)` 中：\n\n"
+            "```rust\n"
+            "if epoch < store.max_epoch {\n"
+            "    return (false, store.max_epoch, store.value);\n"
+            "}\n"
+            "store.max_epoch = epoch;\n"
+            "store.value = value;\n"
+            "(true, store.max_epoch, store.value)\n"
+            "```",
+        ),
+        "b2": (
+            "先 `clog_node(old_leader.id())` 隔离旧主并发起 `(1, 100)` 后台写，再让新主完成 `(2, 200)` 写入，最后 `unclog_node(old_leader.id())` "
+            "等待旧主迟到请求返回 `(false, 2, 200)`。",
+            "在 `sim_partition_zombie_leader()` 中：\n\n"
+            "```rust\n"
+            "let mut rt = Runtime::with_seed_and_config(7, Config::default());\n"
+            "rt.set_time_limit(Duration::from_secs(30));\n"
+            "rt.block_on(async {\n"
+            "    let h = Handle::current();\n"
+            "    let store_addr: SocketAddr = \"10.0.2.10:9001\".parse().unwrap();\n"
+            "    let old_addr: SocketAddr = \"10.0.2.11:9001\".parse().unwrap();\n"
+            "    let new_addr: SocketAddr = \"10.0.2.12:9001\".parse().unwrap();\n"
+            "    let state = Arc::new(Mutex::new(FencedStore::new()));\n"
+            "    let _store = spawn_storage_node(store_addr, state.clone());\n"
+            "    let old_leader = h.create_node().ip(old_addr.ip()).build();\n"
+            "    let new_leader = h.create_node().ip(new_addr.ip()).build();\n"
+            "    sleep(Duration::from_millis(5)).await;\n"
+            "    NetSim::current().clog_node(old_leader.id());\n"
+            "    let zombie = old_leader.spawn(async move {\n"
+            "        let ep = Endpoint::bind(old_addr).await.unwrap();\n"
+            "        send_fenced_write(&ep, store_addr, 1, 100).await\n"
+            "    });\n"
+            "    sleep(Duration::from_millis(100)).await;\n"
+            "    let new_res = new_leader.spawn(async move {\n"
+            "        let ep = Endpoint::bind(new_addr).await.unwrap();\n"
+            "        send_fenced_write(&ep, store_addr, 2, 200).await\n"
+            "    }).await.unwrap();\n"
+            "    assert_eq!(new_res, (true, 2, 200));\n"
+            "    NetSim::current().unclog_node(old_leader.id());\n"
+            "    let old_res = zombie.await.unwrap();\n"
+            "    assert_eq!(old_res, (false, 2, 200));\n"
+            "    assert_eq!(*state.lock().unwrap(), FencedStore { max_epoch: 2, value: 200 });\n"
+            "});\n"
+            "```",
+        ),
+        "c1": (
+            "把随机哈希种子的 `HashMap` 换成有序的 `BTreeMap`，把读取物理墙钟 `SystemTime::now()` 换成受控伪随机 `rand_below(10)`。",
+            "在 `deterministic_batch_plan(targets, base_ms)` 中：\n\n"
+            "```rust\n"
+            "let mut table = BTreeMap::new();\n"
+            "for &(node_id, weight) in targets {\n"
+            "    table.insert(node_id, weight);\n"
+            "}\n"
+            "table\n"
+            "    .into_iter()\n"
+            "    .map(|(node_id, weight)| (node_id, base_ms + weight * 5 + rand_below(10)))\n"
+            "    .collect()\n"
+            "```",
+        ),
+        "c2": (
+            "当 `!mem_state.recovered` 时先回放 `wal.replay_entries()` 填充 `mem_state.kv` 并置 `recovered = true`；"
+            "收到 `Some((key, val))` 时必须先 `wal.append(key, val)` 再更新 `mem_state.kv`。",
+            "在 `wal_handle_and_recover(mem_state, wal, incoming)` 中：\n\n"
+            "```rust\n"
+            "if !mem_state.recovered {\n"
+            "    for (k, v) in wal.replay_entries() {\n"
+            "        mem_state.kv.insert(k, v);\n"
+            "    }\n"
+            "    mem_state.recovered = true;\n"
+            "}\n"
+            "if let Some((key, val)) = incoming {\n"
+            "    wal.append(key, val);\n"
+            "    mem_state.kv.insert(key, val);\n"
+            "}\n"
+            "mem_state.kv.clone()\n"
             "```",
         ),
     },
@@ -2309,11 +2468,242 @@ def _check_04_conc(only_set: set[str] | None = None) -> tuple[int, dict[str, str
     return (0 if all_ok else 1), tasks
 
 
+def _run_madsim_test(
+    test_filter: str,
+    *,
+    lab_dir: Path,
+    clean_env: dict[str, str],
+    mutant: bool = False,
+    quiet: bool = False,
+) -> int:
+    """Run a `RUSTFLAGS='--cfg madsim' cargo test` target natively on POSIX or via WSL on Windows."""
+    rf = "--cfg madsim --cfg fvlab_mutant" if mutant else "--cfg madsim"
+    tdir_tag = "mut" if mutant else "sim"
+    cmd_body = (
+        f'tdir="${{XDG_CACHE_HOME:-$HOME/.cache}}/fvlab/05-dst-madsim-{tdir_tag}"; '
+        f'RUSTFLAGS="{rf}" cargo test --target-dir "$tdir" --lib -- --nocapture --exact {test_filter}'
+    )
+    return _run_bmc_shell(cmd_body, lab_dir=lab_dir, clean_env=clean_env, quiet=quiet)
+
+
+def _check_05_dst(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    meta = LAB_BY_ID["05-dst"]
+    lab_dir = ROOT / "labs" / "05-dst"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a = any(t in ("A1", "A2", "A3") for t in active_tags)
+    want_b = any(t in ("B1", "B2") for t in active_tags)
+    want_c = any(t in ("C1", "C2") for t in active_tags)
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    clean_env["NO_COLOR"] = "1"
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    native_rc = 0
+    ex_sim_rc = 0
+    if only_set is None:
+        cargo = shutil.which("cargo")
+        if not cargo:
+            print("错误: 未在 PATH 中找到 `cargo`。")
+            return 2, {}
+        print("=== [1/4] 常规 std 模式编译与基础编解码检查 (cargo test) ===", flush=True)
+        native_rc = _stream_run([cargo, "test", "--no-fail-fast"], cwd=lab_dir, env=clean_env)
+        ex_sim_rc = _run_madsim_test(
+            "example::madsim_examples::example_0_virtual_clock_and_ping_pong",
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+        )
+
+    a1_ok = True
+    a2_ok = True
+    a3_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    if want_a:
+        hdr_a = (
+            "\n=== [单题] 任务 A - 高丢包超时重传与幂等去重 (MadSim) ==="
+            if only_set
+            else "\n=== [2/4] 任务 A - 高丢包超时重传与幂等去重 (MadSim) ==="
+        )
+        print(hdr_a, flush=True)
+        if only_set is None or "A1" in only_set:
+            print("--- [A1] 验证 client_call_with_retry ---", flush=True)
+            rc_a1 = _run_madsim_test(
+                "specs::verify_dst_harnesses::verify_a1_client_retry_and_stale_ack",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if rc_a1 == 0:
+                _emit("PASS", "A1", "MadSim 40% 丢包与过期 ACK 干扰下超时重传通过")
+            else:
+                _emit("FAIL", "A1", "client_call_with_retry 在丢包下超时死锁或误收过期旧 ACK")
+                a1_ok = False
+
+        if only_set is None or "A2" in only_set:
+            print("--- [A2] 验证 server_apply_idempotent ---", flush=True)
+            rc_a2 = _run_madsim_test(
+                "specs::verify_dst_harnesses::verify_a2_server_idempotent_dedup",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if rc_a2 == 0:
+                _emit("PASS", "A2", "server_apply_idempotent 重复重传去重与历史响应缓存一致")
+            else:
+                _emit("FAIL", "A2", "server_apply_idempotent 对重传请求发生重复累加或返回失真")
+                a2_ok = False
+
+        if only_set is None or "A3" in only_set:
+            if has_active_todo(lab_dir / "src" / "task_a.rs", "FVLAB_TODO_A3"):
+                _emit("TODO", "A3", "请在 src/task_a.rs 中补全 sim_lossy_rpc_seed_sweep 多种子扫测桩")
+                a3_ok = False
+            else:
+                print("--- [A3] 验证 sim_lossy_rpc_seed_sweep ---", flush=True)
+                rc_a3 = _run_madsim_test(
+                    "task_a::proofs::sim_lossy_rpc_seed_sweep",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if rc_a3 == 0:
+                    mut_a3 = _run_madsim_test(
+                        "task_a::proofs::sim_lossy_rpc_seed_sweep",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        mutant=True,
+                        quiet=True,
+                    )
+                    if mut_a3 != 0:
+                        _emit("PASS", "A3", "sim_lossy_rpc_seed_sweep 通过多种子丢包扫测与非幂等变异检定")
+                    else:
+                        _emit(
+                            "FAIL",
+                            "A3",
+                            "sim_lossy_rpc_seed_sweep 未开启足够丢包率或未覆盖多轮累加断言",
+                        )
+                        a3_ok = False
+                else:
+                    _emit("FAIL", "A3", "sim_lossy_rpc_seed_sweep 未通过 MadSim 多种子扫测")
+                    a3_ok = False
+
+    if want_b:
+        hdr_b = (
+            "\n=== [单题] 任务 B - 网络分区脑裂与纪元栅栏令牌 (MadSim) ==="
+            if only_set
+            else "\n=== [3/4] 任务 B - 网络分区脑裂与纪元栅栏令牌 (MadSim) ==="
+        )
+        print(hdr_b, flush=True)
+        if only_set is None or "B1" in only_set:
+            print("--- [B1] 验证 storage_accept_fenced_write ---", flush=True)
+            rc_b1 = _run_madsim_test(
+                "specs::verify_dst_harnesses::verify_b1_fenced_storage",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if rc_b1 == 0:
+                _emit("PASS", "B1", "storage_accept_fenced_write 正确拦截低纪元过期写请求")
+            else:
+                _emit("FAIL", "B1", "storage_accept_fenced_write 未能拦截旧纪元覆盖写入")
+                b1_ok = False
+
+        if only_set is None or "B2" in only_set:
+            if has_active_todo(lab_dir / "src" / "task_b.rs", "FVLAB_TODO_B2"):
+                _emit("TODO", "B2", "请在 src/task_b.rs 中补全 sim_partition_zombie_leader 分区仿真桩")
+                b2_ok = False
+            else:
+                print("--- [B2] 验证 sim_partition_zombie_leader ---", flush=True)
+                rc_b2 = _run_madsim_test(
+                    "task_b::proofs::sim_partition_zombie_leader",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if rc_b2 == 0:
+                    mut_b2 = _run_madsim_test(
+                        "task_b::proofs::sim_partition_zombie_leader",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        mutant=True,
+                        quiet=True,
+                    )
+                    if mut_b2 != 0:
+                        _emit("PASS", "B2", "sim_partition_zombie_leader 通过分区愈合与僵尸写变异检定")
+                    else:
+                        _emit(
+                            "FAIL",
+                            "B2",
+                            "sim_partition_zombie_leader 未真实触发旧主分区滞后到达场景",
+                        )
+                        b2_ok = False
+                else:
+                    _emit("FAIL", "B2", "sim_partition_zombie_leader 未通过 MadSim 分区仿真")
+                    b2_ok = False
+
+    if want_c:
+        hdr_c = (
+            "\n=== [单题] 任务 C - 双跑确定性自检与断电重启 WAL 恢复 (MadSim) ==="
+            if only_set
+            else "\n=== [4/4] 任务 C - 双跑确定性自检与断电重启 WAL 恢复 (MadSim) ==="
+        )
+        print(hdr_c, flush=True)
+        if only_set is None or "C1" in only_set:
+            print("--- [C1] 验证 deterministic_batch_plan (Runtime::check_determinism) ---", flush=True)
+            rc_c1 = _run_madsim_test(
+                "specs::verify_dst_harnesses::verify_c1_check_determinism",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if rc_c1 == 0:
+                _emit("PASS", "C1", "Runtime::check_determinism 双跑逐比特一致，零宿主随机泄漏")
+            else:
+                _emit("FAIL", "C1", "Runtime::check_determinism 检出 HashMap 随机序或宿主物理时钟污染")
+                c1_ok = False
+
+        if only_set is None or "C2" in only_set:
+            print("--- [C2] 验证 wal_handle_and_recover (Handle::kill + restart) ---", flush=True)
+            rc_c2 = _run_madsim_test(
+                "specs::verify_dst_harnesses::verify_c2_crash_restart_wal_durability",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            if rc_c2 == 0:
+                _emit("PASS", "C2", "节点 kill + restart 硬断电重启后已确认写入经 WAL 完整恢复")
+            else:
+                _emit("FAIL", "C2", "节点 kill + restart 后丢失已确认写入（未写 WAL 或未在启动时回放恢复）")
+                c2_ok = False
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        native_rc == 0
+        and ex_sim_rc == 0
+        and a1_ok
+        and a2_ok
+        and a3_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
     "03-bmc": _check_03_bmc,
     "04-conc": _check_04_conc,
+    "05-dst": _check_05_dst,
 }
 
 

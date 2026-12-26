@@ -564,7 +564,7 @@ TabPane {
 
 #jump-buttons {
     height: auto;
-    max-height: 6;
+    max-height: 10;
     width: 100%;
     overflow-y: auto;
 }
