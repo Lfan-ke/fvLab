@@ -30,14 +30,29 @@ ReaderPrepareSleep ==
     /\ UNCHANGED buf_count
 
 \* A1: 修复读者入睡前的二次条件复查（对应 Linux prepare_to_wait 后的复检协议）。
-\* 当前缺陷：读者在 "Preparing" 态未复查 buf_count 是否仍为 0 就盲目切入 "Sleeping"！
-\* 一旦写者在 ReaderPrepareSleep 与 ReaderCommitSleep 之间抢先写入数据（此时读者还不是 "Sleeping"，唤醒落空），
-\* 读者紧接着无条件睡下，就会陷入“缓冲区有数据（buf_count > 0）却永远睡死”的唤醒丢失故障！
-\* 修复要求：当 buf_count = 0 时令 reader_state' = "Sleeping"，否则取消睡眠恢复为 "Running"。
+\*
+\* HB Hint（逐行语法与协议原理解析）：
+\* 1. `/\ reader_state = "Preparing"` 是动作触发的“守卫条件”（无撇号读旧状态）：只有处于准备入睡态才能走这一步；
+\* 2. `/\ reader_state' = IF buf_count = 0 THEN "Sleeping" ELSE "Running"`（带撇号 `'` 约束下一拍新状态）：
+\*    - 若此刻复查 `buf_count = 0`（写者没在窗口期插队写数据），才真正挂起为 `"Sleeping"`；
+\*    - 若此刻发现 `buf_count > 0`（写者刚在 `ReaderPrepareSleep` 之后插队写了数据，且因当时读者还不是 `"Sleeping"` 导致唤醒落空），
+\*      读者立刻自救切回 `"Running"` 自行消费，彻底封死“带数据睡死”的 Lost Wakeup！
+\* 3. `/\ UNCHANGED buf_count` 等价于 `buf_count' = buf_count`；在 TLA+ 里绝不能省略，否则下一拍 `buf_count` 会变成宇宙任意值。
 ReaderCommitSleep ==
     /\ reader_state = "Preparing"
-    /\ reader_state' = "Sleeping"
+    /\ reader_state' = IF buf_count = 0 THEN "Sleeping" ELSE "Running"
     /\ UNCHANGED buf_count
+
+\* ===== HB 01 BEGIN =====
+\* HB Hint（拆成两个互斥析取子动作 `\/` 的等价写法，在大型 TLA+ 规约里更利于 TLC 统计各分支覆盖次数）：
+\* ReaderCommitSleep ==
+\*     /\ reader_state = "Preparing"
+\*     /\ \/ /\ buf_count = 0
+\*           /\ reader_state' = "Sleeping"
+\*        \/ /\ buf_count > 0
+\*           /\ reader_state' = "Running"
+\*     /\ UNCHANGED buf_count
+\* ===== HB 01 END =====
 
 \* 写者写入 1 字节，并在读者已处于 "Sleeping" 时将其唤醒为 "Running"
 WriterProduce ==

@@ -43,23 +43,26 @@ module task_b_lock_order {
   }
 
   // B1: 修复线程 2 的双锁获取顺序，消除与线程 1 之间的 AB-BA 环路死锁。
-  // 当前缺陷：线程 2 在 "Idle" 时先抢了 lock_b，在 "HoldFirst" 时再去等 lock_a！
-  // 一旦 T1 拿到 lock_a、T2 拿到 lock_b，双方就会互相死等对方手里的锁，导致全局 `can_progress == false` 死锁！
-  // 修复要求：让线程 2 同样按“先拿 lock_a（置为 2）进入 HoldFirst，再拿 lock_b（置为 2）进入 Crit”的全局顺序加锁。
+  //
+  // HB Hint（Quint 动作语法与内核 VFS `lock_rename` 全局锁序解析）：
+  // - `any { 分支1, 分支2 }` 对应 TLA+ 的 `\/`（非确定性选择任一当前可执行的分支）；
+  // - `all { 守卫, 更新1, 更新2, ... }` 对应 TLA+ 的 `/\`（守卫成立时原子更新下一拍变量 `x'`，未改动变量显式写 `y' = y`）；
+  // - Linux VFS 跨目录 `rename` 通过固定全局次序（先锁祖先或按 inode 指针全序先小后大）破除等待环：
+  //   此处令线程 2 与线程 1 一样严格按 `lock_a -> lock_b` 顺序拿锁，谁赢下 `lock_a` 谁就能无阻碍拿到 `lock_b` 跑完释放。
   action t2_acquire_step = any {
     all {
       t2_pc == "Idle",
-      lock_b == 0,
-      lock_a' = lock_a,
-      lock_b' = 2,
+      lock_a == 0,
+      lock_a' = 2,
+      lock_b' = lock_b,
       t1_pc' = t1_pc,
       t2_pc' = "HoldFirst",
     },
     all {
       t2_pc == "HoldFirst",
-      lock_a == 0,
-      lock_a' = 2,
-      lock_b' = lock_b,
+      lock_b == 0,
+      lock_a' = lock_a,
+      lock_b' = 2,
       t1_pc' = t1_pc,
       t2_pc' = "Crit",
     },
@@ -92,13 +95,16 @@ module task_b_lock_order {
   }
 
   // B2: 编写双锁协议安全性与无死锁不变量 `inv_lock_protocol`。
-  // 要求同时覆盖以下 4 条核心性质（可使用 `and { 条件1, 条件2, ... }` 组合）：
-  // 1. 临界区互斥：T1 与 T2 绝不会同时处于 `"Crit"`；
-  // 2. T1 持锁一致性：若 `t1_pc == "Crit"`，则必须同时满足 `lock_a == 1` 且 `lock_b == 1`；
-  // 3. T2 持锁一致性：若 `t2_pc == "Crit"`，则必须同时满足 `lock_a == 2` 且 `lock_b == 2`；
-  // 4. 全局无死锁：绝不陷入双方交叉持锁互等（可直接包含 `can_progress`，并排除 `lock_a == 1 and lock_b == 2` 与 `lock_a == 2 and lock_b == 1` 的互锁态）。
-  val inv_lock_protocol: bool = {
-    val todo_marker = "FVLAB_TODO_B2"
-    todo_marker == ""
+  //
+  // HB Hint（Quint 纯状态不变量 `val` 语法解析）：
+  // - `val` 里不含任何带撇号 `'` 的下一状态变量，因此使用纯布尔组合子 `and { ... }`、`implies`、`not(...)`；
+  // - 四条子性质分别锁死：临界区互斥、T1/T2 进临界区时双锁所有权完整、绝无交叉持锁（AB-BA）且全局永远存在可推进行动 `can_progress`。
+  val inv_lock_protocol: bool = and {
+    not(t1_pc == "Crit" and t2_pc == "Crit"),
+    (t1_pc == "Crit") implies (lock_a == 1 and lock_b == 1),
+    (t2_pc == "Crit") implies (lock_a == 2 and lock_b == 2),
+    not(lock_a == 1 and lock_b == 2),
+    not(lock_a == 2 and lock_b == 1),
+    can_progress,
   }
 }
