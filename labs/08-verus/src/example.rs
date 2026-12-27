@@ -8,6 +8,14 @@ verus! {
 // oi, bro
 // spec fn - 幽灵规格函数，只能在 requires/ensures/invariant/其他 spec fn 里调用，不能出现在 exec 代码里。编译时彻底擦除，零运行时开销。
 // open - 表示对模块外公开函数体定义（类似透明内联谓词），Z3 可以直接展开它的定义来推理。不加 open 的 spec fn 对外是不透明的，调用方只能看到签名不能展开体。
+//
+// Leo Note：Verus 并非只翻译契约，而是把函数体内的 Rust 执行语句（绑定、算术、分支、循环）连同契约一起经
+// HIR -> VIR-AST -> VIR-SST -> AIR -> SMT-LIB 逐级转译进同一份 Z3 查询（完整五级降级示意与专题总结见 notes/08-verus.md）。
+//
+// HB Hint（五级降级缩影——以 `fn add_one(x: u64) -> (res: u64)` 为例）：
+// 1. HIR：`verus!` 展开契约属性；2. VIR-AST：剥离 Box/Rc 等纯内存包装；3. VIR-SST：表达式去副作用，为 `exec` 语句 `x + 1` 自动插入
+//    防溢出 `assert(x + 1 <= u64::MAX)`；4. AIR：`requires` 变 `assume (< x MAX)`，Rust 语句 `x + 1` 变 `assign res (+ x 1)`，
+//    `ensures` 变 `assert (= res (+ x 1))`；5. Z3：逐条对 `前提 && !待证断言` 判 `unsat`。
 
 /// 幽灵规格函数（spec 模式）：使用永不溢出的数学整数 `int`，编译期彻底擦除。
 pub open spec fn clamp_math(x: int, lo: int, hi: int) -> int {   // 无界数学整数，永不溢出。

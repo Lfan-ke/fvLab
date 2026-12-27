@@ -1,5 +1,9 @@
 //! 任务 B：利用 `Ghost` 抽象序列视图（`ring@`）与 `old`/`final` 显式帧条件证明无界内核环形缓冲。
 //! 本文件需完成：ring_push（B1）、ring_pop（B2）。
+//!
+//! Leo Note：模块化验证不是把所有被调函数递归内联展开，而是契约合成——验证当前函数时展开当前函数自身的 Rust 语句以证其兑现 `ensures`；
+//! 验证调用方时绝不展开被调函数体，被调函数的 `ensures` 直接变成调用方唯一的局部前提。因此漏写自己的 `ensures`（如漏掉帧条件），
+//! 在被其他模块调用时就等于给调用方漏写了前提，直接触发跨调用状态失忆（逐行三层精注详见 notes/08-verus.md）。
 
 use vstd::prelude::*;
 use crate::specs::KernelRing;
@@ -43,6 +47,16 @@ pub fn ring_push(ring: &mut KernelRing, byte: u8) -> (ok: bool)
     ring.len = ring.len + 1;
     proof { assert(ring@ =~= old(ring)@.push(byte)); }  // 证明域代码，编译期擦除
     true
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（显式结构化量词证明 `assert forall ... implies ... by` + `#[trigger]`——当遇到嵌套二级容器、`=~=` 无法自动触发时，
+    // 用此句式逐个下标 `i` 手工喂给 Z3 实例化是 Verus 系统项目最核心的进阶破局手法）：
+    // proof {
+    //     assert forall|i: int| 0 <= i < ring@.len() implies #[trigger] ring@[i] == old(ring)@.push(byte)[i] by {};
+    //     assert(ring@ =~= old(ring)@.push(byte));
+    // }
+    // true
+    // ===== HB 01 END =====
 }
 
 /// B2: 为出队函数 `ring_pop` 补全完整的后置契约（含 `quota_tag` 显式帧条件与幽灵序列切片精化）。
@@ -94,6 +108,16 @@ pub fn ring_pop(ring: &mut KernelRing) -> (res: Option<u8>)
 
     }
     Some(out)
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（显式绑定目标切片 `expected` 并配合 `#[trigger] ring@[i]` 逐项对齐证明）：
+    // proof {
+    //     let expected = old(ring)@.subrange(1, old(ring)@.len() as int);
+    //     assert forall|i: int| 0 <= i < ring@.len() implies #[trigger] ring@[i] == expected[i] by {};
+    //     assert(ring@ =~= expected);
+    // }
+    // Some(out)
+    // ===== HB 01 END =====
 }
 
 } // verus!

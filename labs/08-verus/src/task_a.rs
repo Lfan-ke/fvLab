@@ -67,6 +67,34 @@ pub fn binary_search_u64(v: &[u64], key: u64) -> (res: Option<usize>)
         }
     }
     None
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（缓存切片长度 `n = v.len()` + 命中优先三路分支写法；注意循环体内的每条 Rust 赋值语句 `lo = mid + 1` / `hi = mid`
+    // 都会被转译进 AIR 的单步转移方程，与上方四条 `invariant` 及 `is_sorted_u64` 的 `(i = k, j = mid)` 跨距实例化咬合求解）：
+    // let n = v.len();
+    // let mut lo: usize = 0;
+    // let mut hi: usize = n;
+    // while lo < hi
+    //     invariant
+    //         n == v@.len(),
+    //         0 <= lo <= hi <= n,
+    //         is_sorted_u64(v@),
+    //         forall|k: int| 0 <= k < lo ==> v@[k] < key,
+    //         forall|k: int| hi <= k < n ==> key < v@[k],
+    //     decreases hi - lo,
+    // {
+    //     let mid = lo + (hi - lo) / 2;
+    //     let cur = v[mid];
+    //     if cur == key {
+    //         return Some(mid);
+    //     } else if cur < key {
+    //         lo = mid + 1;
+    //     } else {
+    //         hi = mid;
+    //     }
+    // }
+    // None
+    // ===== HB 01 END =====
 }
 
 } // verus!

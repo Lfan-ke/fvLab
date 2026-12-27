@@ -64,6 +64,22 @@ pub fn split_va_4k(va: usize) -> (parts: (usize, usize))
     let base = arch_align_down_4k_asm(va);
     let off = va - base;
     (base, off)
+
+    // ===== HB 01 BEGIN =====
+    // HB Hint（调用 Verus 独立非线性算术子求解器 `by (nonlinear_arith)` 进一步证出 `off == va % 4096` 欧几里得余数唯一性；
+    // 注意 `by (nonlinear_arith)` 为防全局公式爆炸默认隔离上下文，必须用 `requires` 显式喂入所需局部事实）：
+    // let base = arch_align_down_4k_asm(va);
+    // let off = va - base;
+    // proof {
+    //     assert(off == va % 4096) by (nonlinear_arith)
+    //         requires
+    //             base <= va,
+    //             va - base < 4096,
+    //             base % 4096 == 0,
+    //             off == va - base;
+    // }
+    // (base, off)
+    // ===== HB 01 END =====
 }
 
 } // verus!
