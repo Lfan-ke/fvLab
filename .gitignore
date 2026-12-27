@@ -2,6 +2,8 @@
 !.gitignore
 !.gitattributes
 *.lock
+lake-manifest.json
+*.olean
 .venv/
 __pycache__/
 *.py[cod]
