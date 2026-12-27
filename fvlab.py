@@ -336,14 +336,40 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/08-verus",
         "tools": "Verus",
         "dimension": "无界霍尔逻辑、循环不变量、Ghost 状态与帧条件",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "07-mbt（将演绎契约与幽灵状态体系带入系统主力语言 Rust）",
         "goal": (
             "不设展开深度上界，用 requires、ensures、invariant、decreases 与 Ghost 序列"
-            "证明 Rust 无界二分查找与环形缓冲，并用帧条件锁死未修改状态防跨步污染。"
+            "证明 Rust 无界二分查找与环形缓冲，用 old/final 帧条件锁死未修改状态，并以 external_body 界定内嵌汇编 TCB。"
         ),
-        "mbt_note": "与阶段 7 的契约擦除架构同构，聚焦所有权与 Ghost 状态协同。",
+        "mbt_note": "与阶段 7 的契约擦除架构同构，聚焦所有权、Ghost 序列与内嵌汇编信任边界。",
+        "examples": [
+            ("example.rs", "labs/08-verus/src/example.rs"),
+        ],
+        "edit_files": [
+            "labs/08-verus/src/task_a.rs",
+            "labs/08-verus/src/task_b.rs",
+            "labs/08-verus/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/08-verus/src/example.rs",
+            "labs/08-verus/src/specs.rs",
+            "labs/08-verus/src/main.rs",
+        ],
+        "targets": [
+            ("A1", "labs/08-verus/src/task_a.rs", "is_sorted_u64"),
+            ("A2", "labs/08-verus/src/task_a.rs", "binary_search_u64"),
+            ("B1", "labs/08-verus/src/task_b.rs", "ring_push"),
+            ("B2", "labs/08-verus/src/task_b.rs", "ring_pop"),
+            ("C1", "labs/08-verus/src/task_c.rs", "arch_align_down_4k_asm"),
+            ("C2", "labs/08-verus/src/task_c.rs", "split_va_4k"),
+        ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+            "B2": ["B1", "B2"],
+            "C2": ["C1", "C2"],
+        },
     },
     {
         "num": 9,
@@ -963,6 +989,117 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "在 `task_c.mbt` 的 `region_within_limit(offset, length, limit)` 中：\n\n"
             "```rust\n"
             "offset <= limit - length\n"
+            "```",
+        ),
+    },
+    "08-verus": {
+        "a1": (
+            "在 `src/task_a.rs` 的 `is_sorted_u64(s)` 中用成对量词 `forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] <= s[j]` 定义非递减有序。",
+            "在 `src/task_a.rs` 中：\n\n"
+            "```rust\n"
+            "pub open spec fn is_sorted_u64(s: Seq<u64>) -> bool {\n"
+            "    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] <= s[j]\n"
+            "}\n"
+            "```",
+        ),
+        "a2": (
+            "将 `(lo + hi) / 2` 改为 `lo + (hi - lo) / 2`；在 `invariant` 中补齐 `0 <= lo <= hi <= v@.len()`、`is_sorted_u64(v@)` 与左右已排除区间量词，并设 `decreases hi - lo`。",
+            "在 `src/task_a.rs` 的 `binary_search_u64` 中：\n\n"
+            "```rust\n"
+            "    while lo < hi\n"
+            "        invariant\n"
+            "            0 <= lo <= hi <= v@.len(),\n"
+            "            is_sorted_u64(v@),\n"
+            "            forall|k: int| 0 <= k < lo ==> v@[k] < key,\n"
+            "            forall|k: int| hi <= k < v@.len() ==> key < v@[k],\n"
+            "        decreases hi - lo,\n"
+            "    {\n"
+            "        let mid = lo + (hi - lo) / 2;\n"
+            "```",
+        ),
+        "b1": (
+            "用 `let rem = ring.cap - ring.head;` 判断 `ring.len < rem` 计算折返 `slot`，并在 `ring.len = ring.len + 1;` 后加 `proof { assert(ring@ =~= old(ring)@.push(byte)); }`。",
+            "在 `src/task_b.rs` 的 `ring_push` 中：\n\n"
+            "```rust\n"
+            "    let rem = ring.cap - ring.head;\n"
+            "    let slot = if ring.len < rem {\n"
+            "        ring.head + ring.len\n"
+            "    } else {\n"
+            "        ring.len - rem\n"
+            "    };\n"
+            "    ring.buf.set(slot, byte);\n"
+            "    ring.len = ring.len + 1;\n"
+            "    proof {\n"
+            "        assert(ring@ =~= old(ring)@.push(byte));\n"
+            "    }\n"
+            "    true\n"
+            "```",
+        ),
+        "b2": (
+            "参照 `ring_push` 为 `ring_pop` 补齐 `final(ring).cap == old(ring).cap`、`final(ring).quota_tag == old(ring).quota_tag` 两条帧条件及空/非空 `subrange` 后置条件，并在 `Some(out)` 前补 `proof { assert(ring@ =~= ...); }`。",
+            "在 `src/task_b.rs` 的 `ring_pop` 中：\n\n"
+            "```rust\n"
+            "    ensures\n"
+            "        final(ring).well_formed(),\n"
+            "        final(ring).cap == old(ring).cap,\n"
+            "        final(ring).quota_tag == old(ring).quota_tag,\n"
+            "        old(ring)@.len() == 0 ==> (res.is_none() && final(ring)@ =~= old(ring)@),\n"
+            "        old(ring)@.len() > 0 ==> (\n"
+            "            res == Some(old(ring)@[0])\n"
+            "            && final(ring)@ =~= old(ring)@.subrange(1, old(ring)@.len() as int)\n"
+            "        ),\n"
+            "```\n\n"
+            "并在 `ring.len = ring.len - 1;` 后添加：\n\n"
+            "```rust\n"
+            "    proof {\n"
+            "        assert(ring@ =~= old(ring)@.subrange(1, old(ring)@.len() as int));\n"
+            "    }\n"
+            "```",
+        ),
+        "c1": (
+            "在 `arch_align_down_4k_asm` 的 `ensures` 中补齐 `addr - aligned < 4096` 与 `aligned % 4096 == 0`，并将函数体内 x86_64 汇编掩码 `-2048`（及非 x86 分支 `!2047usize`）修为 `-4096`（与 `!4095usize`）。",
+            "在 `src/task_c.rs` 的 `arch_align_down_4k_asm` 中：\n\n"
+            "```rust\n"
+            "#[verifier::external_body]\n"
+            "pub fn arch_align_down_4k_asm(addr: usize) -> (aligned: usize)\n"
+            "    ensures\n"
+            "        aligned <= addr,\n"
+            "        addr - aligned < 4096,\n"
+            "        aligned % 4096 == 0,\n"
+            "{\n"
+            "    #[cfg(target_arch = \"x86_64\")]\n"
+            "    {\n"
+            "        let out: usize;\n"
+            "        unsafe {\n"
+            "            core::arch::asm!(\n"
+            "                \"and {out}, -4096\",\n"
+            "                out = inout(reg) addr => out,\n"
+            "                options(pure, nomem, nostack),\n"
+            "            );\n"
+            "        }\n"
+            "        out\n"
+            "    }\n"
+            "    #[cfg(not(target_arch = \"x86_64\"))]\n"
+            "    {\n"
+            "        addr & !4095usize\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+        "c2": (
+            "在 `split_va_4k(va)` 的 `ensures` 中声明 `parts.0 % 4096 == 0`、`parts.1 < 4096` 与 `parts.0 + parts.1 == va`，函数体调用 `let base = arch_align_down_4k_asm(va); (base, va - base)`。",
+            "在 `src/task_c.rs` 的 `split_va_4k` 中：\n\n"
+            "```rust\n"
+            "pub fn split_va_4k(va: usize) -> (parts: (usize, usize))\n"
+            "    ensures\n"
+            "        parts.0 % 4096 == 0,\n"
+            "        parts.1 < 4096,\n"
+            "        parts.0 + parts.1 == va,\n"
+            "{\n"
+            "    let base = arch_align_down_4k_asm(va);\n"
+            "    let off = va - base;\n"
+            "    (base, off)\n"
+            "}\n"
             "```",
         ),
     },
@@ -3996,6 +4133,436 @@ where {
     return (0 if all_ok else 1), tasks
 
 
+def _run_verus_shell(
+    cmd_body: str,
+    *,
+    lab_dir: Path,
+    clean_env: dict[str, str],
+    quiet: bool = False,
+) -> tuple[int, str]:
+    """Execute a Verus shell command natively on POSIX/Windows (if native verus exists) or via WSL."""
+    env_preamble = (
+        'export COLUMNS=110; '
+        '[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"; '
+        'export PATH="$HOME/.cargo/bin:/usr/local/bin:/opt/kunik-formal/verus:$PATH"; '
+    )
+    native_verus = os.environ.get("VERUS_BIN", "").strip() or shutil.which("verus")
+    if sys.platform != "win32" or (native_verus and Path(native_verus).is_file()):
+        bash = shutil.which("bash") or "/bin/bash"
+        if sys.platform == "win32" and native_verus:
+            vdir = str(Path(native_verus).resolve().parent).replace("\\", "/")
+            env_preamble = f'export PATH="{vdir}:$PATH"; ' + env_preamble
+        full_script = f'{env_preamble}cd "$1" || exit 2; {cmd_body}'
+        argv = [bash, "-lc", full_script, "_", str(lab_dir.resolve())]
+    else:
+        wsl = shutil.which("wsl")
+        distro = _detect_preferred_wsl_distro(wsl) if wsl else None
+        if not (wsl and distro):
+            msg = "[FAIL] Windows 下未检测到本地 `verus` 或可用 Ubuntu WSL 发行版。"
+            if not quiet:
+                print(msg, flush=True)
+            return 2, msg
+        full_script = (
+            f"{env_preamble}"
+            'ldir=$(wslpath -u "$1") || exit 2; '
+            '[ -d "$ldir" ] || { echo "错误: 无法解析目录: $1 -> $ldir"; exit 2; }; '
+            'cd "$ldir" || exit 2; '
+            f"{cmd_body}"
+        )
+        argv = [wsl, "-d", distro, "--exec", "bash", "-lc", full_script, "_", str(lab_dir.resolve())]
+
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(
+        argv,
+        env=clean_env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=no_win,
+    )
+    combined = ((proc.stdout or "") + ("\n" if proc.stdout and proc.stderr else "") + (proc.stderr or "")).strip()
+    if not quiet and combined:
+        print(combined, flush=True)
+    return proc.returncode, combined
+
+
+def _has_verus_cheat_tokens(clean_code: str) -> str | None:
+    patterns = (
+        (r"\badmit\s*\(", "admit()"),
+        (r"\bassume\s*\(", "assume(...)"),
+        (r"external_body", "#[verifier::external_body]"),
+        (r"verifier\s*::\s*external\b", "#[verifier::external]"),
+        (r"\bassume_specification\b", "assume_specification"),
+    )
+    for pat, label in patterns:
+        if re.search(pat, clean_code):
+            return label
+    return None
+
+
+def _check_08_verus(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    meta = LAB_BY_ID["08-verus"]
+    lab_dir = ROOT / "labs" / "08-verus"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a1 = only_set is None or "A1" in only_set
+    want_a2 = only_set is None or "A2" in only_set
+    want_b1 = only_set is None or "B1" in only_set
+    want_b2 = only_set is None or "B2" in only_set
+    want_c1 = only_set is None or "C1" in only_set
+    want_c2 = only_set is None or "C2" in only_set
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    clean_env["NO_COLOR"] = "1"
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    probe_rc, _ = _run_verus_shell(
+        "command -v verus >/dev/null 2>&1",
+        lab_dir=lab_dir,
+        clean_env=clean_env,
+        quiet=True,
+    )
+    if probe_rc != 0:
+        for tag in active_tags:
+            _emit("FAIL", tag, "未找到 Verus 验证器（请确认 WSL Ubuntu-26.04 / PATH 中已安装 verus 或设置 VERUS_BIN）")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+
+    clean_a_pre = _strip_code_comments((lab_dir / "src" / "task_a.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+    clean_b_pre = _strip_code_comments((lab_dir / "src" / "task_b.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+    clean_c_pre = _strip_code_comments((lab_dir / "src" / "task_c.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+    split_pre = clean_c_pre.find("fn split_va_4k")
+    c2_pre = clean_c_pre[split_pre:] if split_pre != -1 else clean_c_pre
+    has_any_cheat = bool(
+        _has_verus_cheat_tokens(clean_a_pre)
+        or _has_verus_cheat_tokens(clean_b_pre)
+        or _has_verus_cheat_tokens(c2_pre)
+    )
+
+    if only_set is None and not has_any_cheat:
+        fast_cmd = (
+            'bdir="$HOME/.cache/fvlab/08-verus"; mkdir -p "$bdir"; '
+            'verus --color never --compile src/main.rs -o "$bdir/verus08_rt" && '
+            '"$bdir/verus08_rt" ALL'
+        )
+        fast_rc, fast_out = _run_verus_shell(
+            fast_cmd,
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+            quiet=True,
+        )
+        if fast_rc == 0:
+            print("=== [全量直通] Verus 全模块无界证明 + 幽灵擦除编译 + x86_64 内嵌汇编实跑 ===", flush=True)
+            print(fast_out, flush=True)
+            _emit("PASS", "A1", "is_sorted_u64 成对有序量词通过充要性与非平凡序列检定")
+            _emit("PASS", "A2", "binary_search_u64 通过任意无界长度切片零溢出、必然终止与完备查找证明")
+            _emit("PASS", "B1", "ring_push 对任意无界容量 cap 通过跨尾折返与 Ghost FIFO 序列追加证明")
+            _emit("PASS", "B2", "ring_pop 补齐显式帧条件与 subrange 序列契约，跨调用 quota_tag 零污染得证")
+            _emit("PASS", "C1", "arch_align_down_4k_asm 外部 4KB 对齐契约与真实 x86_64 内嵌汇编机器码双重核验通过")
+            _emit("PASS", "C2", "split_va_4k 基于底层汇编契约零溢出证通全 64 位虚拟地址无损拆解")
+            print("\nSummary: 6/6 passed", flush=True)
+            return 0, tasks
+
+    hdr_1 = (
+        "=== [单题前置] Verus 幽灵擦除与原生机器码编译 (--no-verify --compile) ==="
+        if only_set
+        else "=== [1/4] Verus 参考示例验证与幽灵擦除机器码编译 ==="
+    )
+    print(hdr_1, flush=True)
+
+    ex_ok = True
+    if only_set is None:
+        ex_rc, _ = _run_verus_shell(
+            "verus --color never --verify-module example src/main.rs",
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+        )
+        if ex_rc != 0:
+            ex_ok = False
+
+    rt_build_cmd = (
+        'bdir="$HOME/.cache/fvlab/08-verus"; mkdir -p "$bdir"; '
+        'verus --color never --no-verify --compile src/main.rs -o "$bdir/verus08_rt"'
+    )
+    rt_compile_rc, rt_compile_out = _run_verus_shell(
+        rt_build_cmd,
+        lab_dir=lab_dir,
+        clean_env=clean_env,
+        quiet=True,
+    )
+    if rt_compile_rc != 0:
+        print(rt_compile_out, flush=True)
+        for tag in active_tags:
+            _emit("FAIL", tag, "Rust / Verus 语法或类型编译未通过（请先修复上方编译报错）")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+
+    if only_set is None:
+        ex_rt_rc, ex_rt_out = _run_verus_shell(
+            '"$HOME/.cache/fvlab/08-verus/verus08_rt" EXAMPLE',
+            lab_dir=lab_dir,
+            clean_env=clean_env,
+            quiet=True,
+        )
+        if ex_rt_rc != 0:
+            print(ex_rt_out, flush=True)
+            ex_ok = False
+
+    a1_ok = True
+    a2_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    if want_a1 or want_a2:
+        hdr_a = (
+            "\n=== [单题] 任务 A - 无界有序切片二分查找 (Verus Z3) ==="
+            if only_set
+            else "\n=== [2/4] 任务 A - 无界有序切片二分查找 (Verus Z3) ==="
+        )
+        print(hdr_a, flush=True)
+        clean_a = _strip_code_comments((lab_dir / "src" / "task_a.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+        cheat_a = _has_verus_cheat_tokens(clean_a)
+
+        if want_a1:
+            print("--- [A1] 验证 is_sorted_u64 ---", flush=True)
+            if cheat_a:
+                _emit("FAIL", "A1", f"src/task_a.rs 中禁止使用逃逸原语 {cheat_a}")
+                a1_ok = False
+            else:
+                rc_a1, _ = _run_verus_shell(
+                    "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_a1_sorted_spec src/main.rs",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                if rc_a1 == 0:
+                    _emit("PASS", "A1", "is_sorted_u64 成对有序量词通过充要性与非平凡序列检定")
+                else:
+                    _emit("FAIL", "A1", "is_sorted_u64 未满足任意 0 <= i < j < s.len() ==> s[i] <= s[j]")
+                    a1_ok = False
+
+        if want_a2:
+            print("--- [A2] 验证 binary_search_u64 ---", flush=True)
+            if cheat_a:
+                _emit("FAIL", "A2", f"src/task_a.rs 中禁止使用逃逸原语 {cheat_a}")
+                a2_ok = False
+            else:
+                rc_a2_self, _ = _run_verus_shell(
+                    "verus --color never --verify-only-module task_a --verify-function binary_search_u64 src/main.rs",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                rc_a2_spec = 1
+                if rc_a2_self == 0:
+                    rc_a2_spec, out_a2_spec = _run_verus_shell(
+                        "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_a2_binary_search src/main.rs",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        quiet=True,
+                    )
+                    if rc_a2_spec != 0:
+                        print(out_a2_spec, flush=True)
+                rt_a2_rc, rt_a2_out = _run_verus_shell(
+                    '"$HOME/.cache/fvlab/08-verus/verus08_rt" A2',
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                    quiet=True,
+                )
+                if rc_a2_self == 0 and rc_a2_spec == 0 and rt_a2_rc == 0:
+                    _emit("PASS", "A2", "binary_search_u64 通过任意无界长度切片零溢出、必然终止与完备查找证明")
+                else:
+                    if rt_a2_rc != 0:
+                        print(rt_a2_out, flush=True)
+                    _emit("FAIL", "A2", "binary_search_u64 未通过验证（请检查中点溢出、循环不变量与 decreases hi - lo）")
+                    a2_ok = False
+
+    if want_b1 or want_b2:
+        hdr_b = (
+            "\n=== [单题] 任务 B - Ghost 序列视图与 old/final 显式帧条件 (Verus Z3) ==="
+            if only_set
+            else "\n=== [3/4] 任务 B - Ghost 序列视图与 old/final 显式帧条件 (Verus Z3) ==="
+        )
+        print(hdr_b, flush=True)
+        clean_b = _strip_code_comments((lab_dir / "src" / "task_b.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+        cheat_b = _has_verus_cheat_tokens(clean_b)
+
+        if want_b1:
+            print("--- [B1] 验证 ring_push ---", flush=True)
+            if cheat_b:
+                _emit("FAIL", "B1", f"src/task_b.rs 中禁止使用逃逸原语 {cheat_b}")
+                b1_ok = False
+            else:
+                rc_b1_self, _ = _run_verus_shell(
+                    "verus --color never --verify-only-module task_b --verify-function ring_push src/main.rs",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                rc_b1_spec = 1
+                if rc_b1_self == 0:
+                    rc_b1_spec, out_b1_spec = _run_verus_shell(
+                        "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_b1_ring_push src/main.rs",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        quiet=True,
+                    )
+                    if rc_b1_spec != 0:
+                        print(out_b1_spec, flush=True)
+                rt_b1_rc, rt_b1_out = _run_verus_shell(
+                    '"$HOME/.cache/fvlab/08-verus/verus08_rt" B1',
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                    quiet=True,
+                )
+                if rc_b1_self == 0 and rc_b1_spec == 0 and rt_b1_rc == 0:
+                    _emit("PASS", "B1", "ring_push 对任意无界容量 cap 通过跨尾折返与 Ghost FIFO 序列追加证明")
+                else:
+                    if rt_b1_rc != 0:
+                        print(rt_b1_out, flush=True)
+                    _emit("FAIL", "B1", "ring_push 存在槽位溢出/越界或缺少 `assert(ring@ =~= old(ring)@.push(byte))`")
+                    b1_ok = False
+
+        if want_b2:
+            print("--- [B2] 验证 ring_pop 与调用方帧条件隔离 ---", flush=True)
+            if cheat_b:
+                _emit("FAIL", "B2", f"src/task_b.rs 中禁止使用逃逸原语 {cheat_b}")
+                b2_ok = False
+            else:
+                rc_b2_self, _ = _run_verus_shell(
+                    "verus --color never --verify-only-module task_b --verify-function ring_pop src/main.rs",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                rc_b2_caller = 1
+                if rc_b2_self == 0:
+                    rc_b2_caller, out_b2_caller = _run_verus_shell(
+                        "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_b2_ring_pop_and_frame src/main.rs",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        quiet=True,
+                    )
+                    if rc_b2_caller != 0:
+                        print(out_b2_caller, flush=True)
+                rt_b2_rc, rt_b2_out = _run_verus_shell(
+                    '"$HOME/.cache/fvlab/08-verus/verus08_rt" B2',
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                    quiet=True,
+                )
+                if rc_b2_self == 0 and rc_b2_caller == 0 and rt_b2_rc == 0:
+                    _emit("PASS", "B2", "ring_pop 补齐显式帧条件与 subrange 序列契约，跨调用 quota_tag 零污染得证")
+                else:
+                    if rt_b2_rc != 0:
+                        print(rt_b2_out, flush=True)
+                    _emit("FAIL", "B2", "ring_pop 后置契约过弱（需补齐 cap / quota_tag 帧条件与空/非空 subrange 序列精化）")
+                    b2_ok = False
+
+    if want_c1 or want_c2:
+        hdr_c = (
+            "\n=== [单题] 任务 C - 内嵌汇编 external_body 契约与 TCB 边界检验 ==="
+            if only_set
+            else "\n=== [4/4] 任务 C - 内嵌汇编 external_body 契约与 TCB 边界检验 ==="
+        )
+        print(hdr_c, flush=True)
+        clean_c = _strip_code_comments((lab_dir / "src" / "task_c.rs").read_text(encoding="utf-8", errors="replace"), ".rs")
+        split_idx = clean_c.find("fn split_va_4k")
+        c2_slice = clean_c[split_idx:] if split_idx != -1 else clean_c
+        cheat_c2 = _has_verus_cheat_tokens(c2_slice)
+
+        if want_c1:
+            print("--- [C1] 验证 arch_align_down_4k_asm (静态契约 + 原生 x86_64 汇编实跑) ---", flush=True)
+            rc_c1_spec, _ = _run_verus_shell(
+                "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_c1_asm_contract src/main.rs",
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+            )
+            rt_c1_rc, rt_c1_out = _run_verus_shell(
+                '"$HOME/.cache/fvlab/08-verus/verus08_rt" C1',
+                lab_dir=lab_dir,
+                clean_env=clean_env,
+                quiet=True,
+            )
+            if rc_c1_spec == 0 and rt_c1_rc != 0:
+                print(
+                    "  [TCB 盲区现场] Verus 静态证明盲信了 #[verifier::external_body] 契约并给出 0 errors，\n"
+                    "  但编译后实跑 x86_64 内嵌汇编当场崩在 0x1800（掩码仍是 -2048 而非 -4096）！",
+                    flush=True,
+                )
+                print(rt_c1_out, flush=True)
+                _emit("FAIL", "C1", "arch_align_down_4k_asm 外部契约已齐，但 external_body 内部汇编掩码仍为 2KB (-2048)")
+                c1_ok = False
+            elif rc_c1_spec == 0 and rt_c1_rc == 0:
+                _emit("PASS", "C1", "arch_align_down_4k_asm 外部 4KB 对齐契约与真实 x86_64 内嵌汇编机器码双重核验通过")
+            else:
+                if rt_c1_rc != 0:
+                    print(
+                        "  - 原生汇编实跑亦未通过：external_body 内部掩码当前为 -2048（2KB），需一并修为 -4096（4KB）",
+                        flush=True,
+                    )
+                _emit("FAIL", "C1", "arch_align_down_4k_asm 外部 ensures 契约不完整或汇编掩码未修复")
+                c1_ok = False
+
+        if want_c2:
+            print("--- [C2] 验证 split_va_4k ---", flush=True)
+            if cheat_c2:
+                _emit("FAIL", "C2", f"split_va_4k 必须为纯受验函数，禁止使用 {cheat_c2}")
+                c2_ok = False
+            else:
+                rc_c2_self, _ = _run_verus_shell(
+                    "verus --color never --verify-only-module task_c --verify-function split_va_4k src/main.rs",
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                )
+                rc_c2_spec = 1
+                if rc_c2_self == 0:
+                    rc_c2_spec, out_c2_spec = _run_verus_shell(
+                        "verus --color never --verify-only-module specs::verify_harnesses --verify-function verify_c2_split_va src/main.rs",
+                        lab_dir=lab_dir,
+                        clean_env=clean_env,
+                        quiet=True,
+                    )
+                    if rc_c2_spec != 0:
+                        print(out_c2_spec, flush=True)
+                rt_c2_rc, rt_c2_out = _run_verus_shell(
+                    '"$HOME/.cache/fvlab/08-verus/verus08_rt" C2',
+                    lab_dir=lab_dir,
+                    clean_env=clean_env,
+                    quiet=True,
+                )
+                if rc_c2_self == 0 and rc_c2_spec == 0 and rt_c2_rc == 0:
+                    _emit("PASS", "C2", "split_va_4k 基于底层汇编契约零溢出证通全 64 位虚拟地址无损拆解")
+                else:
+                    if rt_c2_rc != 0:
+                        print(rt_c2_out, flush=True)
+                    _emit("FAIL", "C2", "split_va_4k 未通过 4KB 拆解契约或前置 C1 契约尚未补齐")
+                    c2_ok = False
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        ex_ok
+        and a1_ok
+        and a2_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
@@ -4004,6 +4571,7 @@ CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "05-dst": _check_05_dst,
     "06-model": _check_06_model,
     "07-mbt": _check_07_mbt,
+    "08-verus": _check_08_verus,
 }
 
 
