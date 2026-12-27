@@ -32,9 +32,16 @@ pub fn ring_push(ring: &mut KernelRing, byte: u8) -> (ok: bool)
         return false;
     }
     // BUG: 直接相加既可能在超大 cap 下触发 usize 溢出，也在跨过数组末尾时未折返越界！
-    let slot = ring.head + ring.len;
+    // let slot = ring.head + ring.len;
+    let rem = ring.cap - ring.head;
+    let slot = if ring.len < rem {
+        ring.head + ring.len
+    } else {
+        ring.len - rem
+    };
     ring.buf.set(slot, byte);
     ring.len = ring.len + 1;
+    proof { assert(ring@ =~= old(ring)@.push(byte)); }  // 证明域代码，编译期擦除
     true
 }
 
@@ -56,7 +63,13 @@ pub fn ring_pop(ring: &mut KernelRing) -> (res: Option<u8>)
         old(ring).well_formed(),
     ensures
         // BUG: 仅声明了结构良构，漏写了帧条件（cap / quota_tag 守恒）与幽灵 FIFO 出队精化契约！
+        // final(ring).well_formed(),
         final(ring).well_formed(),
+        final(ring).cap == old(ring).cap,
+        final(ring).quota_tag == old(ring).quota_tag,
+        old(ring)@.len() == 0 ==> (res.is_none() && final(ring)@ =~= old(ring)@),
+        old(ring)@.len() > 0 ==> (res == Some(old(ring)@[0])
+            && final(ring)@ =~= old(ring)@.subrange(1, old(ring)@.len() as int)),
 {
     if ring.len == 0 {
         return None;
@@ -68,6 +81,18 @@ pub fn ring_pop(ring: &mut KernelRing) -> (res: Option<u8>)
         ring.head + 1
     };
     ring.len = ring.len - 1;
+    proof {  // 里面可以写 assert 辅助 Z3 推理，但不能有副作用。
+        assert(ring@ =~= old(ring)@.subrange(1, old(ring)@.len() as int));
+        // ring@ 是当前物理状态投影出的抽象序列（View::view）。
+        // old(ring)@ 是进入函数前的抽象序列。
+        // old(ring)@.push(byte) 是旧序列尾部追加 byte 后的新数学序列。
+        // =~= 是外延相等触发器：提示 Z3 把"两个 Seq 相等"拆成
+        //   "长度相等 且 任意下标 i 的元素相等"，
+        // 然后展开 ring@ 的 view 定义（buf[(head+i)%cap]）和 push 的定义，
+        // 逐下标证明物理折返写入后的抽象序列 == 旧序列追加 byte。
+        // 没有这行，Z3 可能不会自动展开 view 的复杂定义，导致 ensures 证不出来。
+
+    }
     Some(out)
 }
 

@@ -5,8 +5,12 @@ use vstd::prelude::*;
 
 verus! {
 
+// oi, bro
+// spec fn - 幽灵规格函数，只能在 requires/ensures/invariant/其他 spec fn 里调用，不能出现在 exec 代码里。编译时彻底擦除，零运行时开销。
+// open - 表示对模块外公开函数体定义（类似透明内联谓词），Z3 可以直接展开它的定义来推理。不加 open 的 spec fn 对外是不透明的，调用方只能看到签名不能展开体。
+
 /// 幽灵规格函数（spec 模式）：使用永不溢出的数学整数 `int`，编译期彻底擦除。
-pub open spec fn clamp_math(x: int, lo: int, hi: int) -> int {
+pub open spec fn clamp_math(x: int, lo: int, hi: int) -> int {   // 无界数学整数，永不溢出。
     if x < lo {
         lo
     } else if x > hi {

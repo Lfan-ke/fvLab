@@ -22,6 +22,8 @@ pub fn arch_align_down_4k_asm(addr: usize) -> (aligned: usize)
     ensures
         // BUG 1: 外部契约过弱，请补齐 `addr - aligned < 4096` 与 `aligned % 4096 == 0`
         aligned <= addr,
+        addr - aligned < 4096,
+        aligned % 4096 == 0,
 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -29,7 +31,7 @@ pub fn arch_align_down_4k_asm(addr: usize) -> (aligned: usize)
         // BUG 2 (TCB 内部汇编缺陷): -2048 只清除了低 11 位（2KB 对齐），4KB 页对齐掩码应为 -4096！
         unsafe {
             core::arch::asm!(
-                "and {out}, -2048",
+                "and {out}, -4096", // "and {out}, -2048",
                 out = inout(reg) addr => out,
                 options(pure, nomem, nostack),
             );
@@ -38,7 +40,7 @@ pub fn arch_align_down_4k_asm(addr: usize) -> (aligned: usize)
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        addr & !2047usize
+        addr & !4095usize // !2047usize
     }
 }
 
@@ -53,9 +55,15 @@ pub fn arch_align_down_4k_asm(addr: usize) -> (aligned: usize)
 pub fn split_va_4k(va: usize) -> (parts: (usize, usize))
     ensures
         // BUG: 请补全上方三条后置契约，并在下方调用 arch_align_down_4k_asm 完成无溢出拆解
-        parts.0 <= va,
+        // parts.0 <= va,
+        parts.0 % 4096 == 0,
+        parts.1 < 4096,
+        parts.0 + parts.1 == va,
 {
-    (0, 0)
+    // (0, 0)
+    let base = arch_align_down_4k_asm(va);
+    let off = va - base;
+    (base, off)
 }
 
 } // verus!

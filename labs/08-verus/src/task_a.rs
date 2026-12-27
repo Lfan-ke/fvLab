@@ -3,6 +3,8 @@
 
 use vstd::prelude::*;
 
+// Kani 有界展开 -> Verus 无界归纳
+
 verus! {
 
 /// A1: 在幽灵规格域（`spec`）定义序列 `Seq<u64>` 的全局成对非递减有序谓词。
@@ -13,7 +15,7 @@ verus! {
 /// 成对量词可由 Z3 直接实例化 `(i = k, j = mid)` 一步证出，而相邻项写法还需额外手写数学归纳引理！
 pub open spec fn is_sorted_u64(s: Seq<u64>) -> bool {
     // BUG: 当前恒返回 true，请改为对任意 0 <= i < j < s.len() 约束 s[i] <= s[j]
-    s.len() >= 0
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] <= s[j]
 }
 
 /// A2: 修复二分查找的机器字溢出缺陷，并补全无界 `while` 循环不变量（`invariant`）与终止度量（`decreases`）。
@@ -30,9 +32,9 @@ pub open spec fn is_sorted_u64(s: Seq<u64>) -> bool {
 ///    - 右半已排除区间：`forall|k: int| hi <= k < v@.len() ==> key < v@[k]`；
 /// 3. 补全每次迭代严格缩小的良基终止度量 `decreases hi - lo`。
 pub fn binary_search_u64(v: &[u64], key: u64) -> (res: Option<usize>)
-    requires
+    requires  // 这里是假设，这是调用方义务 / 实现方假设，是前提，是进入函数体时，Verus 直接把 is_sorted_u64(v@) 当作已知公理。
         is_sorted_u64(v@),
-    ensures
+    ensures  // 要证明的 全部都要成立的结论（在前提的前提下）
         match res {
             Some(idx) => idx < v@.len() && v@[idx as int] == key,
             None => forall|k: int| 0 <= k < v@.len() ==> v@[k] != key,
@@ -41,12 +43,21 @@ pub fn binary_search_u64(v: &[u64], key: u64) -> (res: Option<usize>)
     let mut lo: usize = 0;
     let mut hi: usize = v.len();
     while lo < hi
-        invariant
+        invariant  // 循环的归纳前提 + 单步结论 -=>- 入口成立 单步保持 出口充分
             // BUG: 循环不变量过弱（缺上界、有序前提及左右已排除区间量词），且下方终止度量与中点计算有误
-            0 <= lo <= hi,
-        decreases lo,
+            // 0 <= lo <= hi,
+            0 <= lo <= hi <= v@.len(),
+            is_sorted_u64(v@),
+            forall|k: int| 0 <= k < lo ==> v@[k] < key,
+            forall|k: int| hi <= k < v@.len() ==> key < v@[k],
+            // 上面这四条在**入口时**是要证明需要成立的结论
+            // 在单步保持的时候这四个是假设，加上while后的条件守卫lo<hi，要证明这四条仍然成立 - 即在执行循环体后证明这四条仍然成立，仍然是结论
+            // 出口充分（Exit）：这四条是假设（条件），加上退出条件 ¬(lo < hi)，要证 ensures（结论）
+            // 所以 invariant 不是单纯的“条件”或“结论”，它在三条公式里角色切换：入口时是要证的，单步和出口时是假设。
+        decreases hi - lo,  // 终止性条件
     {
-        let mid = (lo + hi) / 2;
+        // let mid = (lo + hi) / 2;
+        let mid = lo + (hi - lo) / 2;
         if v[mid] < key {
             lo = mid + 1;
         } else if v[mid] > key {
