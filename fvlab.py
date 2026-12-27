@@ -429,7 +429,7 @@ LABS: list[dict[str, Any]] = [
         ),
         "mbt_note": "闭合从阶段 1 埋下的“图纸审核与按图施工”编译信任链主线。",
         "examples": [
-            ("rattle_exhibits.rt", "labs/10-rattle/snippets/rattle_exhibits.rt"),
+            ("exhibits.rt", "labs/10-rattle/snippets/rattle_exhibits.rt"),
             ("Example.antt", "labs/10-rattle/antt/src/Example.antt"),
             ("example.rs", "labs/10-rattle/src/example.rs"),
         ],

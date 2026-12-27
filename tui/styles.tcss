@@ -383,9 +383,10 @@ TabPane {
 }
 
 #example-files-group {
-    width: auto;
-    height: 1;
-    margin: 0 1 0 0;
+    height: 2;
+    padding: 1 3 0 3;
+    border-bottom: none;
+    overflow-x: auto;
 }
 
 #hint-task-bar {
@@ -879,12 +880,14 @@ Screen.narrow .action-bar Button {
     padding: 0;
 }
 
+Screen.narrow #example-files-group,
 Screen.narrow #hint-task-bar {
     height: 2;
     padding: 1 2 0 2;
     border-bottom: none;
 }
 
+Screen.narrow #example-action-bar,
 Screen.narrow #hint-level-bar {
     height: 3;
     padding: 1 2 0 2;
@@ -949,6 +952,8 @@ Screen.short .action-bar {
     border-bottom: none;
 }
 
+Screen.short #example-files-group,
+Screen.short #example-action-bar,
 Screen.short #hint-task-bar,
 Screen.short #hint-level-bar {
     height: 1;
@@ -1031,6 +1036,8 @@ Screen.ultrawide .action-bar {
     padding: 1 5 0 5;
 }
 
+Screen.ultrawide #example-files-group,
+Screen.ultrawide #example-action-bar,
 Screen.ultrawide #hint-task-bar,
 Screen.ultrawide #hint-level-bar {
     padding: 1 5 0 5;

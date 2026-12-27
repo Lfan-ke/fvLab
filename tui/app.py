@@ -469,8 +469,9 @@ class FvLabApp(App[int]):
                             yield Markdown("", id="task-md", open_links=False)
 
                     with TabPane("3 示例", id="tab-example"):
+                        with HorizontalGroup(id="example-files-group", classes="action-bar"):
+                            pass
                         with HorizontalGroup(id="example-action-bar", classes="action-bar"):
-                            yield HorizontalGroup(id="example-files-group")
                             yield Button("打开源码", id="btn-open-example", classes="-primary")
                             yield Button("复制路径", id="btn-copy-example-path")
                         with ScrollableContainer(classes="code-scroll", id="example-scroll"):
@@ -1053,6 +1054,7 @@ class FvLabApp(App[int]):
 
         is_open = cur_meta["status"] == "OPEN"
         self.query_one("#jump-panel").display = is_open
+        self.query_one("#example-files-group").display = is_open and len(self._example_items) > 1
         self.query_one("#example-action-bar").display = is_open and bool(self._example_items)
         self.query_one("#hint-task-bar").display = is_open
         self.query_one("#hint-level-bar").display = is_open
@@ -1130,7 +1132,7 @@ class FvLabApp(App[int]):
         self._example_items = fvlab.resolve_examples(meta)
         self._current_example_idx = 0
         if len(self._example_items) > 1:
-            group.display = True
+            group.display = self._lab_meta()["status"] == "OPEN"
             btns = []
             for idx, (label, _path, _lexer) in enumerate(self._example_items):
                 bid = f"exfile-{idx}"
