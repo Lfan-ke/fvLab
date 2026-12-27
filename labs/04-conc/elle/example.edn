@@ -1,0 +1,21 @@
+;; 阶段 4 只读参考示例：合法可串行化的 Elle 黑盒寄存器事务历史（rw-register 模型）
+;; 可直接用命令行检验：
+;;   java -jar elle-cli.jar --model rw-register -c serializable elle/example.edn
+;;
+;; 字段说明：
+;;   :index   全局递增日志序号（0, 1, 2, ...）
+;;   :type    :invoke 表示系统调用/事务发起（此时读结果未知，必须填 nil）
+;;            :ok     表示系统调用/事务返回（此时读结果填实际观测到的值）
+;;   :process 客户端进程或线程编号（0, 1, ...）
+;;   :f       操作类别，多键事务统一填 :txn
+;;   :value   微操作列表：[:w :键 唯一写入整数] 或 [:r :键 读出值或nil]
+
+;; 进程 0 原子更新文件大小 :size=4096 与块计数 :blocks=8
+{:index 0, :type :invoke, :process 0, :f :txn, :value [[:w :size 4096] [:w :blocks 8]]}
+{:index 1, :type :ok,     :process 0, :f :txn, :value [[:w :size 4096] [:w :blocks 8]]}
+
+;; 进程 1 与进程 2 并发读取并推进版本，但观测结果等价于串行顺序 P0 -> P1 -> P2（无任何依赖环）
+{:index 2, :type :invoke, :process 1, :f :txn, :value [[:r :size nil]  [:w :blocks 16]]}
+{:index 3, :type :invoke, :process 2, :f :txn, :value [[:r :size nil]  [:r :blocks nil]]}
+{:index 4, :type :ok,     :process 1, :f :txn, :value [[:r :size 4096] [:w :blocks 16]]}
+{:index 5, :type :ok,     :process 2, :f :txn, :value [[:r :size 4096] [:r :blocks 16]]}

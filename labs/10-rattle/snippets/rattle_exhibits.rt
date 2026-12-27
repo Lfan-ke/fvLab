@@ -1,0 +1,89 @@
+// Copyright 2026 Anthropic PBC (Apache-2.0, excerpted with Chinese audit annotations for fvLab Stage 10)
+// 只读源码展柜：收录 `anthropics/rattle` 四段核心一手片段，供任务 A / B / C 逐层对照审计。
+
+// ============================================================================
+// 展品 1：`Vec::at` —— 编译期契约消去运行时边界检查（`rattle/README.md`）
+// ============================================================================
+// 1. `#[total]` 强制要求该函数在满足 `requires` 时必然停机且绝不 panic；
+// 2. 每个调用点都必须在 AnTT 中证明 `index < length self.now`；
+// 3. 函数体内部的 `unsafe` 指针偏移与普通安全代码一样纳入 MIR 分离逻辑验证（并非盲信跳过！），
+//    从而在生成的 x86-64 机器码中彻底抹掉 `cmp + jae + panic_bounds_check` 分支。
+#[total]
+pub fn at(&self, index: usize) -> &T
+    requires { index < length self.now }
+    ensures { specs.IsAt self.now index result.now }
+{
+    unsafe { &*self.buffer.as_ptr().add(index) }
+}
+
+// ============================================================================
+// 展品 2：`IsBuiltFrom` —— 自验证 O3 后端交付给 AnTT 内核验算的主定理
+// （`rattle/compiler/backend/codegen/specs/Program.antt`）
+// ============================================================================
+// `bytes : List ℕ` 是编译器最终写出的真实 ELF 可执行文件字节序列！
+// - `meets`：凡在 MIR 层证过的顶层契约 `IsVerified`，自动传递至 ELF 进程模型 `MeetsClaim (file_of bytes)`；
+// - `is_compiled`：只要 MIR 程序封闭无故障，目标 x86-64 Linux 进程在未遭外部致命信号击杀的公平运行下，
+//   其系统调用序列与退出状态与 MIR 完全一致（注：定理允许在任意函数调用点因栈耗尽触发 `SIGTRAP` 中止）。
+/*
+pub record IsBuiltFrom (limits : CompilationConfig) (config : RuntimeConfig)
+    (crates : List CrateCode) (main : ℕ) (bytes : List ℕ) : Type 1 where
+  pub meets : (claim : Inputs → Claim {0, 0})
+      → IsVerified x86_64 limits linux_calls linux_loader crates main claim
+      → MeetsClaim config (program_of limits crates) main claim (file_of bytes)
+  pub is_compiled :
+      Closed.IsClosed (program_of limits crates)
+      → IsCompiledFrom config (program_of limits crates) main (file_of bytes)
+*/
+
+// ============================================================================
+// 展品 3：`zlib` 手写 AVX-512 `asm fn hash_pass` —— 彻底填平阶段 8 `external_body` 盲区
+// （`rattle/examples/zlib/README.md` & `rattle/logic/assembly/README.md`）
+// ============================================================================
+// 与 Verus 对 `core::arch::asm!` 打上 `#[verifier::external_body]` 盲信放行截然不同：
+// 1. `machine_code [...]` 本身是一棵一等 AnTT 指令列表项；
+// 2. 开发者必须同时给出下方的 Rattle 参考循环体与 `for "x86-64-v4+..."` 机器指令块；
+// 3. 机器指令块在 `x86-model` 子状态机上逐步符号推演证出等价于 AnTT `twin`（`specs.hash_pass`），
+//    Rattle 参考体也在 MIR 上证出等价于同一个 `twin`，两者经路径复合汇合于同一份 `ensures` 契约！
+asm fn hash_pass(data: &[u8], from: usize, key: u64, hashes: &mut [u64; STRETCH])
+    requires { from + types.STRETCH + 56 ≤ length data.now }
+    ensures { hashes.new ≡ specs.hash_pass data.now from key }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" {
+        machine_code [
+            // … setup …
+          label turn,
+            vpermb zmm0 zmm2 (indexed rdi rax 1 0),
+            vpmullq zmm0 zmm0 zmm3,
+            vpaddq zmm0 zmm0 zmm1,
+            vmovdqu64 (indexed r8 rax 8 0) zmm0,
+            vpaddq zmm1 zmm1 zmm4,
+            add rax (imm 8),
+            cmp rax (imm 1024),
+            jb turn,
+            vzeroupper,
+            ret
+        ]
+    }
+{
+    let mut i = 0;
+    'places: while i < STRETCH {
+        hashes[i] = hash(data, from + i, key);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// 展品 4：`THREAT_MODEL.md` 核心可信计算基（TCB）与盲区摘要
+// ============================================================================
+// - 不在 TCB 内（输出由 AnTT 核验算）：Polonius 借用检查器、证明义务生成器、自验证 O3 后端、手写 `asm fn` 指令体。
+// - 仍在 TCB 内：
+//   1. 表层语法转 MIR 的前端（表层语言尚无形式化语义，前端误编会导致验证了错误的 MIR）；
+//   2. MIR 语义定义、程序逻辑定义与 `IsBuiltFrom` / `IsCompiledFrom` 定理陈述本身；
+//   3. `AnTT` 内核、繁饰器（决定源码文本翻译成哪条命题）以及磁盘 `.oantt` 缓存完整性；
+//   4. `x86-model` 与 `Linux 6.18` 模型（靠真机芯片 fuzz 与跑真实 Linux/Doom/GCC 测试对拍，无法对物理硅片做数学证明）；
+//   5. 最终运行的 `rattle` 驱动可执行文件（静态链接了 Rust 编写的 `AnTT` 与 `musl`，自举最后一步未开证明核验）及 Bazel 缓存。
+// - 外部 C 代码（`foreign` FFI）：每条外部函数契约直接变为 `NAME.verdict.axioms` 中的未证裸公理；
+//   一条假公理即可推翻内存安全，且含外部代码的程序仅验证到 MIR，不再享受后端可执行文件级主定理！
+// - 环境前置假设与边界：
+//   1. 禁止挂载调试器 / `uprobe`（`U7`），禁止打开或通过符号链接写入 `/proc/self/mem`（`U2`）；
+//   2. 后端定理允许在任意函数调用处发生栈溢出（`SIGTRAP`），因此立即爆栈的二进制在数学上也满足定理，必须实跑确认推进；
+//   3. 对运行耗时、缓存、功耗与推测执行侧信道不作任何承诺。

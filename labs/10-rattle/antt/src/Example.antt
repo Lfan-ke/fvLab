@@ -1,0 +1,22 @@
+-- 只读参考示例：展示 AnTT 的受控展开（`unfolding`）、笛卡尔区间路径反演（`sym`）与路径复合（`◌∙◌`）。
+
+from std.Nat use ℕ, ◌+◌
+from std.Path use ◌≡◌, refl, sym, ap, ◌∙◌
+
+-- 示例 1：AnTT 默认将所有 `def` 封闭在相位余纤维之后（防止意外展开破坏并发缓存）。
+pub double : ℕ → ℕ
+double n = n + n
+
+-- 只有紧贴类型签名下方显式写一行 `unfolding double`，类型核才允许在此声明内展开 `double` 计算归约。
+pub example_controlled_unfold : double 3 ≡ 6
+unfolding double
+example_controlled_unfold = refl
+
+-- 示例 2：在笛卡尔立方类型论中，`a ≡ b` 是区间 `𝕀` 上的路径函数 `(i : 𝕀) → A [ i = 0 ↦ a | i = 1 ↦ b ]`。
+-- `sym q` 将路径 `c ≡ b` 反转为 `b ≡ c`，`p ∙ sym q` 通过齐次复合 `hcom` 拼出 `a ≡ c`。
+pub example_path_chain : {A : Type 0} {a b c : A} → a ≡ b → c ≡ b → a ≡ c
+example_path_chain p q = p ∙ sym q
+
+-- 示例 3：`ap f p`（对应 Lean 的 `congrArg`）底层直接定义为 `λ i. f (p i)`，无需归纳消去器。
+pub example_ap_cong : {A B : Type 0} (f : A → B) {x y : A} → x ≡ y → f x ≡ f y
+example_ap_cong f p = ap f p

@@ -1,0 +1,27 @@
+// Generated file, DON'T EDIT IT
+package "fvlab/mbt"
+
+// Values
+pub fn count_zero_slots(FixedArray[Int32], Int32) -> Int32
+
+pub fn example_0_clamp_contract(Int32, Int32, Int32) -> Int32
+
+pub fn example_0_countdown_rec(Int32) -> Int32
+
+pub fn example_0_even_steps(Int32) -> Int32
+
+pub fn midpoint_tcb_gap(Int32, Int32) -> Int32
+
+pub fn region_within_limit(Int32, Int32, Int32) -> Bool
+
+pub fn ring_read_at(FixedArray[Int32], Int32, Int32, Int32) -> Int32
+
+pub fn sum_page_strides(Int32) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,26 @@
+-- 任务 B（文件 `antt/src/TaskB.antt`）：请把下方 B1 与 B2 中的两个洞（`?fvlab_todo_b1`、`?fvlab_todo_b2`）替换为真实证明项。
+-- 验收器将先后调用 `antt check`（高速字节码主核）与 `antt-core --kernel both`（含经 Aeneas 验证的独立慢速核）做零公理终审。
+
+from std.Path use ◌≡◌, sym, ◌∙◌
+from lab10.Specs use Sem, MirVerified, AsmImplements, RefMatchesTwin, ExecutableMeetsSpec
+
+-- B1：一行构造笛卡尔立方类型论的**可计算函数外延性**（Function Extensionality）。
+-- 已知对任意 `x : A`，`h x` 是一条从 `f x` 到 `g x` 的区间路径（即对任意维度 `i : 𝕀`，`h x 0 = f x` 且 `h x 1 = g x`）。
+-- 目标类型 `f ≡ g` 等价于区间函数 `(i : 𝕀) → (A → B) [ i = 0 ↦ f | i = 1 ↦ g ]`。
+-- 提示：只需用 `λ i x. ...` 交换维度参数 `i` 与函数入参 `x` 的次序，即可在零公理前提下直接构造出 `f ≡ g`！
+pub cubical_funext : {A B : Type 0} (f g : A → B) → ((x : A) → f x ≡ g x) → f ≡ g
+cubical_funext f g h = ?fvlab_todo_b1
+
+-- B2：证通 `Rattle` 内嵌汇编 `asm fn` 与上层契约在 `x86-model` 上的三段路径汇合定理。
+-- 对照 `snippets/rattle_exhibits.rt` 中的 `zlib` AVX-512 `asm fn hash_pass`：
+--   1. `h_asm  : AsmImplements asm_elf twin` —— 汇编指令序列在 `x86-model` 上证出 `asm_elf x ≡ twin x`；
+--   2. `h_ref  : RefMatchesTwin ref_mir twin` —— Rattle 参考体在 MIR 上证出 `ref_mir x ≡ twin x`；
+--   3. `h_spec : MirVerified ref_mir spec`   —— 上层业务证明依赖参考体满足 `ref_mir x ≡ spec x`。
+-- 请参照 `Example.antt` 中的 `∙`（路径串联）与 `sym`（路径反转），对任意输入 `x` 拼出 `asm_elf x ≡ spec x`！
+pub verify_asm_linked_executable :
+    (spec ref_mir twin asm_elf : Sem)
+    → AsmImplements asm_elf twin
+    → RefMatchesTwin ref_mir twin
+    → MirVerified ref_mir spec
+    → ExecutableMeetsSpec asm_elf spec
+verify_asm_linked_executable spec ref_mir twin asm_elf h_asm h_ref h_spec x = ?fvlab_todo_b2

@@ -1,0 +1,34 @@
+//! 任务 D（文件 `rattle/task_d.rt`）：请依次补充下面 2 个原生 Rattle 函数 —— D1 `slice_at`、D2 `arch_align_down_4k`。
+
+ghost {
+  from RattleAssembly.Mnemonics use
+    and, imm, machine_code, mov, rax, rdi, ret
+};
+
+/// D1：带调用点前置契约与 `#[total]` 终止保证的零边界检查切片读取 `slice_at`。
+/// 请参照 `snippets/rattle_exhibits.rt` 展品 1 中的 `Vec::at`：
+/// 1. 补上 `#[total]` 属性、`requires { index < length slice.now }` 与 `ensures { specs.IsAt slice.now index result.now }`；
+/// 2. 将函数体内的普通切片索引 `slice[index]` 改为基于 `slice.as_ptr().add(index)` 的 `unsafe` 零分支指针偏移读取，并删去 `FVLAB_TODO_D1`。
+pub fn slice_at<T>(slice: &[T], index: usize) -> &T
+{
+    let _ = "FVLAB_TODO_D1";
+    &slice[index]
+}
+
+/// D2：用 Rattle `asm fn` 重写 4KB 页向下对齐原语 `arch_align_down_4k`。
+/// System V `x86-64` 调用规约下，单参数 `addr` 位于 `rdi`，返回值写入 `rax`：
+/// 1. 在 `for "x86-64-v3"` 的 `machine_code [...]` 中依次填入 `mov rax rdi`、4KB 页掩码与运算 `and rax (imm -4096)` 及 `ret`；
+/// 2. 将下方 Rattle 参考函数体从占位值 `addr` 修为正确的 4KB 向下对齐表达式（`addr & !4095`），并删去 `FVLAB_TODO_D2`。
+#[total]
+asm fn arch_align_down_4k(addr: u64) -> u64
+    ensures { result ≡ specs.align_down_4k addr }
+    for "x86-64-v3" {
+        machine_code [
+            mov rax rdi,
+            ret
+        ]
+    }
+{
+    let _ = "FVLAB_TODO_D2";
+    addr
+}

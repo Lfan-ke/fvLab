@@ -1,0 +1,18 @@
+// 只读参考示例（逻辑规约层）：定义仅在证明阶段存在的纯数学谓词与闭式规范函数。
+// .mbtp 文件只在验证条件（WhyML .mlw）生成阶段参与展开，编译正式产物时完全擦除、零运行时开销。
+
+predicate in_closed_range(x : Int, lo : Int, hi : Int) {
+  lo <= x && x <= hi
+}
+
+fn clamp_spec(x : Int, lo : Int, hi : Int) -> Int {
+  if x < lo {
+    lo
+  } else {
+    if x > hi {
+      hi
+    } else {
+      x
+    }
+  }
+}

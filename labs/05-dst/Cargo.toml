@@ -1,0 +1,10 @@
+[package]
+name = "lab05_dst"
+version = "0.1.0"
+edition = "2024"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(madsim)', 'cfg(fvlab_mutant)'] }
+
+[target.'cfg(madsim)'.dependencies]
+madsim = { version = "0.2", features = ["macros"] }

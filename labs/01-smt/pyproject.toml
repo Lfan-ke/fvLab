@@ -1,0 +1,8 @@
+[project]
+name = "fvlab-01-smt"
+version = "0.1.0"
+description = "Z3 bit-vector and equivalence verification lab for fvLab."
+requires-python = ">=3.14"
+dependencies = [
+    "z3-solver>=4.13",
+]

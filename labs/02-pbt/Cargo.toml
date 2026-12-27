@@ -1,0 +1,10 @@
+[package]
+name = "lab02_pbt"
+version = "0.0.1"
+edition = "2024"
+
+[target.'cfg(not(miri))'.dependencies]
+bolero = { version = "0.13" }
+
+[target.'cfg(not(miri))'.dev-dependencies]
+proptest = { version = "1.12" }
