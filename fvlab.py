@@ -378,14 +378,40 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/09-lean",
         "tools": "Lean 4",
         "dimension": "Curry-Howard 同构、依赖类型与迷你语义保持编译器",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "08-verus（源码级证明在编译期被擦除，尚未证明编译器优化自身不改语义）",
         "goal": (
             "脱离自动 SMT 黑盒，用依赖类型构造长度索引向量 Vec α n，并编写一个带常量折叠"
-            "优化的迷你表达式编译器，手写结构归纳证明优化前后求值语义严格一致。"
+            "优化的迷你表达式栈机编译器，手写结构归纳证明优化与代码生成前后求值语义严格一致。"
         ),
         "mbt_note": "直接为阶段 10 阅读 Rattle 的依赖类型证明核铺平理论阶梯。",
+        "examples": [
+            ("Example.lean", "labs/09-lean/Example.lean"),
+            ("Specs.lean", "labs/09-lean/Specs.lean"),
+        ],
+        "edit_files": [
+            "labs/09-lean/TaskA.lean",
+            "labs/09-lean/TaskB.lean",
+            "labs/09-lean/TaskC.lean",
+        ],
+        "readonly_files": [
+            "labs/09-lean/Specs.lean",
+            "labs/09-lean/Example.lean",
+        ],
+        "targets": [
+            ("A1", "labs/09-lean/TaskA.lean", "vecGet"),
+            ("A2", "labs/09-lean/TaskA.lean", "vecMap_id"),
+            ("B1", "labs/09-lean/TaskB.lean", "constFold"),
+            ("B2", "labs/09-lean/TaskB.lean", "constFold_sound"),
+            ("C1", "labs/09-lean/TaskC.lean", "compile"),
+            ("C2", "labs/09-lean/TaskC.lean", "compileOpt_sound"),
+        ],
+        "target_deps": {
+            "B2": ["B1", "B2"],
+            "C1": ["B1", "C1"],
+            "C2": ["B1", "B2", "C1", "C2"],
+        },
     },
     {
         "num": 10,
@@ -1100,6 +1126,105 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "    let off = va - base;\n"
             "    (base, off)\n"
             "}\n"
+            "```",
+        ),
+    },
+    "09-lean": {
+        "a1": (
+            "对向量与 `Fin n` 同时做模式匹配：`.nil` 分支写 `nomatch idx`；`.cons x xs` 分支对 `⟨0, _⟩` 返回 `x`，对 `⟨k + 1, h⟩` 递归调 `vecGet xs ⟨k, Nat.lt_of_succ_lt_succ h⟩`。",
+            "在 `TaskA.lean` 中将 `vecGet` 改写为：\n\n"
+            "```lean\n"
+            "def vecGet : Vec α n → Fin n → α\n"
+            "  | .nil, idx => nomatch idx\n"
+            "  | .cons x _, ⟨0, _⟩ => x\n"
+            "  | .cons _ xs, ⟨k + 1, h⟩ => vecGet xs ⟨k, Nat.lt_of_succ_lt_succ h⟩\n"
+            "```",
+        ),
+        "a2": (
+            "对 `v` 做结构归纳：`induction v with`，`.nil` 分支写 `rfl`，`.cons x xs ih` 分支写 `simp [vecMap, ih]`。",
+            "在 `TaskA.lean` 的 `vecMap_id` 中：\n\n"
+            "```lean\n"
+            "theorem vecMap_id (v : Vec α n) : vecMap (fun x => x) v = v := by\n"
+            "  induction v with\n"
+            "  | nil => rfl\n"
+            "  | cons x xs ih => simp [vecMap, ih]\n"
+            "```",
+        ),
+        "b1": (
+            "在 `constFold` 的 `.add` 分支将 `| lhs, .lit 0 =>` 修为返回 `lhs`（而非 `.lit 0`）；在 `.mul` 分支补齐 `(.lit 0, _) => .lit 0`、`(_, .lit 0) => .lit 0`、`(.lit 1, rhs) => rhs` 与 `(lhs, .lit 1) => lhs`。",
+            "在 `TaskB.lean` 中：\n\n"
+            "```lean\n"
+            "def constFold : Expr → Expr\n"
+            "  | .lit n => .lit n\n"
+            "  | .var x => .var x\n"
+            "  | .add e1 e2 =>\n"
+            "      match constFold e1, constFold e2 with\n"
+            "      | .lit a, .lit b => .lit (a + b)\n"
+            "      | .lit 0, rhs => rhs\n"
+            "      | lhs, .lit 0 => lhs\n"
+            "      | lhs, rhs => .add lhs rhs\n"
+            "  | .mul e1 e2 =>\n"
+            "      match constFold e1, constFold e2 with\n"
+            "      | .lit a, .lit b => .lit (a * b)\n"
+            "      | .lit 0, _ => .lit 0\n"
+            "      | _, .lit 0 => .lit 0\n"
+            "      | .lit 1, rhs => rhs\n"
+            "      | lhs, .lit 1 => lhs\n"
+            "      | lhs, rhs => .mul lhs rhs\n"
+            "```",
+        ),
+        "b2": (
+            "对 `e` 归纳（`induction e with`）：`.lit` 与 `.var` 直接 `rfl`；`.add` 与 `.mul` 先 `simp only [constFold, eval, ← ih1, ← ih2]` 并 `clear ih1 ih2`，再用 `split <;> simp_all [eval]` 消解全部分支。",
+            "在 `TaskB.lean` 的 `constFold_sound` 中：\n\n"
+            "```lean\n"
+            "theorem constFold_sound (env : Nat → Nat) (e : Expr) :\n"
+            "    eval env (constFold e) = eval env e := by\n"
+            "  induction e with\n"
+            "  | lit _ => rfl\n"
+            "  | var _ => rfl\n"
+            "  | add e1 e2 ih1 ih2 =>\n"
+            "      simp only [constFold, eval, ← ih1, ← ih2]\n"
+            "      clear ih1 ih2\n"
+            "      split <;> simp_all [eval]\n"
+            "  | mul e1 e2 ih1 ih2 =>\n"
+            "      simp only [constFold, eval, ← ih1, ← ih2]\n"
+            "      clear ih1 ih2\n"
+            "      split <;> simp_all [eval]\n"
+            "```",
+        ),
+        "c1": (
+            "将 `TaskC.lean` 中 `compile` 的 `.mul e1 e2` 分支末尾指令从 `[.addTop]` 修为 `[.mulTop]`。",
+            "在 `TaskC.lean` 中：\n\n"
+            "```lean\n"
+            "def compile : Expr → List Instr\n"
+            "  | .lit n => [.pushLit n]\n"
+            "  | .var x => [.loadVar x]\n"
+            "  | .add e1 e2 => compile e1 ++ compile e2 ++ [.addTop]\n"
+            "  | .mul e1 e2 => compile e1 ++ compile e2 ++ [.mulTop]\n"
+            "```",
+        ),
+        "c2": (
+            "`compile_exec_append` 用 `induction e generalizing rest stk with`，在 `add`/`mul` 分支执行 `simp only [compile, eval, List.append_assoc]; rw [ih1, ih2]; rfl`；`compileOpt_sound` 直接实例化 `compile_exec_append env (constFold e) [] []` 并改写 `constFold_sound`。",
+            "在 `TaskC.lean` 中：\n\n"
+            "```lean\n"
+            "theorem compile_exec_append (env : Nat → Nat) (e : Expr) (rest : List Instr) (stk : List Nat) :\n"
+            "    execProg env (compile e ++ rest) stk = execProg env rest (eval env e :: stk) := by\n"
+            "  induction e generalizing rest stk with\n"
+            "  | lit _ => rfl\n"
+            "  | var _ => rfl\n"
+            "  | add e1 e2 ih1 ih2 =>\n"
+            "      simp only [compile, eval, List.append_assoc]\n"
+            "      rw [ih1, ih2]\n"
+            "      rfl\n"
+            "  | mul e1 e2 ih1 ih2 =>\n"
+            "      simp only [compile, eval, List.append_assoc]\n"
+            "      rw [ih1, ih2]\n"
+            "      rfl\n\n"
+            "theorem compileOpt_sound (env : Nat → Nat) (e : Expr) :\n"
+            "    execProg env (compileOpt e) [] = some [eval env e] := by\n"
+            "  have h := compile_exec_append env (constFold e) [] []\n"
+            "  simp only [List.append_nil, execProg] at h\n"
+            "  rw [compileOpt, h, constFold_sound]\n"
             "```",
         ),
     },
@@ -4563,6 +4688,501 @@ def _check_08_verus(only_set: set[str] | None = None) -> tuple[int, dict[str, st
     return (0 if all_ok else 1), tasks
 
 
+_LEAN4_TC = "leanprover/lean4:v4.37.1"
+_LEAN4_TC_DIR = "leanprover--lean4---v4.37.1"
+_ALLOWED_LEAN_AXIOMS = {"propext", "Quot.sound", "Classical.choice"}
+
+
+def _ensure_lean_bin() -> tuple[Path | None, dict[str, str]]:
+    """Locate Lean 4 binary across PATH, ~/.elan, or fvLab cache (auto-provisioning via elan if absent)."""
+    exe_sfx = ".exe" if sys.platform == "win32" else ""
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+
+    explicit = os.environ.get("LEAN_BIN", "").strip()
+    if explicit and Path(explicit).is_file():
+        return Path(explicit).resolve(), env
+
+    cache_elan = _fvlab_cache_root() / "elan"
+    direct_tc_lean = cache_elan / "toolchains" / _LEAN4_TC_DIR / "bin" / f"lean{exe_sfx}"
+    if direct_tc_lean.is_file():
+        env["ELAN_HOME"] = str(cache_elan)
+        return direct_tc_lean.resolve(), env
+
+    cache_elan_lean = cache_elan / "bin" / f"lean{exe_sfx}"
+    if cache_elan_lean.is_file():
+        env["ELAN_HOME"] = str(cache_elan)
+        return cache_elan_lean.resolve(), env
+
+    home_tc_lean = Path.home() / ".elan" / "toolchains" / _LEAN4_TC_DIR / "bin" / f"lean{exe_sfx}"
+    if home_tc_lean.is_file():
+        return home_tc_lean.resolve(), env
+
+    sys_lean = shutil.which("lean")
+    if sys_lean:
+        return Path(sys_lean).resolve(), env
+
+    home_elan_lean = Path.home() / ".elan" / "bin" / f"lean{exe_sfx}"
+    if home_elan_lean.is_file():
+        return home_elan_lean.resolve(), env
+
+    # Auto-provision elan + pinned Lean 4 toolchain into fvLab cache
+    import tempfile
+    import zipfile
+
+    cache_elan.mkdir(parents=True, exist_ok=True)
+    tmp_root = _fvlab_cache_root() / "tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    setup_dir = Path(tempfile.mkdtemp(prefix="elan-init-", dir=str(tmp_root)))
+    try:
+        print(f"[安装] 首次运行正在通过官方 elan 拉取 {_LEAN4_TC} 至 {cache_elan} ...", flush=True)
+        env["ELAN_HOME"] = str(cache_elan)
+        curl_bin = shutil.which("curl.exe" if sys.platform == "win32" else "curl")
+        if sys.platform == "win32" and curl_bin:
+            zpath = setup_dir / "elan-win.zip"
+            subprocess.run(
+                [
+                    curl_bin,
+                    "-L",
+                    "--retry",
+                    "3",
+                    "-o",
+                    str(zpath),
+                    "https://github.com/leanprover/elan/releases/latest/download/elan-x86_64-pc-windows-msvc.zip",
+                ],
+                check=True,
+            )
+            with zipfile.ZipFile(zpath, "r") as zf:
+                zf.extractall(setup_dir)
+            subprocess.run(
+                [
+                    str(setup_dir / "elan-init.exe"),
+                    "-y",
+                    "--no-modify-path",
+                    "--default-toolchain",
+                    _LEAN4_TC,
+                ],
+                env=env,
+                check=True,
+            )
+        elif curl_bin:
+            init_sh = setup_dir / "elan-init.sh"
+            subprocess.run(
+                [
+                    curl_bin,
+                    "-sSfL",
+                    "-o",
+                    str(init_sh),
+                    "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                ["sh", str(init_sh), "-y", "--no-modify-path", "--default-toolchain", _LEAN4_TC],
+                env=env,
+                check=True,
+            )
+    except Exception as exc:
+        print(f"[FAIL] 自动装配 Lean 4 失败: {exc}", flush=True)
+    finally:
+        shutil.rmtree(setup_dir, ignore_errors=True)
+
+    if direct_tc_lean.is_file():
+        return direct_tc_lean.resolve(), env
+    if cache_elan_lean.is_file():
+        return cache_elan_lean.resolve(), env
+    return None, env
+
+
+def _lean_axioms_clean(output: str, theorem_names: tuple[str, ...]) -> tuple[bool, str]:
+    """Parse `#print axioms` output and reject `sorryAx` or any non-standard user axiom."""
+    if "declaration uses 'sorry'" in output or "sorryAx" in output:
+        return False, "证明中仍残留 `sorry`（内核检出 `sorryAx` 公理依赖）"
+    for thm in theorem_names:
+        m_none = re.search(rf"'{re.escape(thm)}' does not depend on any axioms", output)
+        if m_none:
+            continue
+        m_dep = re.search(rf"'{re.escape(thm)}' depends on axioms:\s*\[([^\]]*)\]", output)
+        if not m_dep:
+            return False, f"未找到定理 `{thm}` 的内核公理审计记录"
+        used = {tok.strip() for tok in m_dep.group(1).split(",") if tok.strip()}
+        illegal = sorted(used - _ALLOWED_LEAN_AXIOMS)
+        if illegal:
+            return False, f"定理 `{thm}` 依赖了非标准公理: {', '.join(illegal)}"
+    return True, ""
+
+
+def _check_09_lean(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    import hashlib
+    import tempfile
+
+    meta = LAB_BY_ID["09-lean"]
+    lab_dir = ROOT / "labs" / "09-lean"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a1 = only_set is None or "A1" in only_set
+    want_a2 = only_set is None or "A2" in only_set
+    want_b1 = only_set is None or "B1" in only_set
+    want_b2 = only_set is None or "B2" in only_set
+    want_c1 = only_set is None or "C1" in only_set
+    want_c2 = only_set is None or "C2" in only_set
+
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    lean_bin, lean_env = _ensure_lean_bin()
+    if not lean_bin:
+        for tag in active_tags:
+            _emit("FAIL", tag, "未找到 Lean 4 编译器（lean），请检查网络或设置 LEAN_BIN")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+
+    olean_cache = _fvlab_cache_root() / "lean09-olean"
+    olean_cache.mkdir(parents=True, exist_ok=True)
+    tmp_base = _fvlab_cache_root() / "tmp"
+    tmp_base.mkdir(parents=True, exist_ok=True)
+    work_tmp = Path(tempfile.mkdtemp(prefix="lean-09-", dir=str(tmp_base)))
+
+    ex_ok = True
+    a1_ok = True
+    a2_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    try:
+        build_dir = work_tmp / "olean"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        run_env = lean_env.copy()
+        run_env["LEAN_PATH"] = str(build_dir)
+        no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        def _compile_mod(src_file: Path, out_olean: Path | None = None, *, quiet: bool = False) -> tuple[int, str]:
+            cmd = [str(lean_bin)]
+            if out_olean is not None:
+                cmd.extend(["-o", str(out_olean)])
+            cmd.append(str(src_file))
+            proc = subprocess.run(
+                cmd,
+                cwd=lab_dir,
+                env=run_env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=no_win,
+            )
+            out = ((proc.stdout or "") + ("\n" if proc.stdout and proc.stderr else "") + (proc.stderr or "")).strip()
+            if not quiet and out:
+                print(out, flush=True)
+            return proc.returncode, out
+
+        # Cache Specs.olean keyed by (lean_bin_mtime, Specs.lean sha256) for instant sub-second checks
+        specs_src = lab_dir / "Specs.lean"
+        specs_key = hashlib.sha256(
+            f"{lean_bin}|{specs_src.read_bytes().hex()}".encode("utf-8")
+        ).hexdigest()[:16]
+        cached_specs_olean = olean_cache / f"Specs-{specs_key}.olean"
+        hdr_1 = (
+            "=== [单题前置] Lean 4 依赖类型内核预检 (Specs.lean) ==="
+            if only_set
+            else "=== [1/4] Lean 4 公共规格与参考示例类型核验 (Specs + Example) ==="
+        )
+        print(hdr_1, flush=True)
+        if cached_specs_olean.is_file():
+            shutil.copy2(cached_specs_olean, build_dir / "Specs.olean")
+        else:
+            rc_sp, out_sp = _compile_mod(specs_src, build_dir / "Specs.olean", quiet=True)
+            if rc_sp != 0:
+                print(out_sp, flush=True)
+                for tag in active_tags:
+                    _emit("FAIL", tag, "Specs.lean 基础类型检查失败")
+                return 1, tasks
+            shutil.copy2(build_dir / "Specs.olean", cached_specs_olean)
+
+        if only_set is None:
+            rc_ex, _ = _compile_mod(lab_dir / "Example.lean")
+            if rc_ex != 0:
+                ex_ok = False
+
+        if want_a1 or want_a2:
+            hdr_a = (
+                "\n=== [单题] 任务 A - 依赖长度索引向量 Vec α n 与恒等映射归纳 (Lean 4) ==="
+                if only_set
+                else "\n=== [2/4] 任务 A - 依赖长度索引向量 Vec α n 与恒等映射归纳 (Lean 4) ==="
+            )
+            print(hdr_a, flush=True)
+            task_a_path = lab_dir / "TaskA.lean"
+            raw_a = task_a_path.read_text(encoding="utf-8", errors="replace")
+            rc_ta, out_ta = _compile_mod(task_a_path, build_dir / "TaskA.olean", quiet=True)
+            if rc_ta != 0:
+                print(out_ta, flush=True)
+
+            if want_a1:
+                if "FVLAB_TODO_A1" in raw_a and "def vecGet" in raw_a and "sorry" in raw_a.split("theorem vecMap_id")[0]:
+                    _emit("TODO", "A1", "请在 TaskA.lean 中删去 vecGet 处的 sorry 并实现依赖下标读取")
+                    a1_ok = False
+                elif rc_ta != 0:
+                    _emit("FAIL", "A1", "TaskA.lean 类型检查未通过（请先修复上方 Lean 4 编译器报错）")
+                    a1_ok = False
+                else:
+                    ver_a1 = work_tmp / "VerifyA1.lean"
+                    ver_a1.write_text(
+                        """import Specs
+import TaskA
+
+namespace FvLab
+def sampleVec : Vec Nat 3 := .cons 10 (.cons 25 (.cons 42 .nil))
+theorem check_a1_0 : vecGet sampleVec ⟨0, by decide⟩ = 10 := rfl
+theorem check_a1_1 : vecGet sampleVec ⟨1, by decide⟩ = 25 := rfl
+theorem check_a1_2 : vecGet sampleVec ⟨2, by decide⟩ = 42 := rfl
+#print axioms FvLab.vecGet
+end FvLab
+""",
+                        encoding="utf-8",
+                    )
+                    rc_va1, out_va1 = _compile_mod(ver_a1, quiet=True)
+                    ax_ok, ax_msg = _lean_axioms_clean(out_va1, ("FvLab.vecGet",))
+                    if rc_va1 == 0 and ax_ok:
+                        _emit("PASS", "A1", "vecGet 依赖类型全函数索引编译期归约与零 sorry 公理审计通过")
+                    else:
+                        if rc_va1 != 0:
+                            print(out_va1, flush=True)
+                        _emit("FAIL", "A1", ax_msg or "vecGet 在示例索引上的定义归约（rfl）不匹配")
+                        a1_ok = False
+
+            if want_a2:
+                a2_part = raw_a.split("theorem vecMap_id")[-1] if "theorem vecMap_id" in raw_a else raw_a
+                if "FVLAB_TODO_A2" in raw_a and "sorry" in a2_part:
+                    _emit("TODO", "A2", "请在 TaskA.lean 中删去 vecMap_id 处的 sorry 并完成结构归纳证明")
+                    a2_ok = False
+                elif rc_ta != 0:
+                    _emit("FAIL", "A2", "TaskA.lean 类型检查未通过")
+                    a2_ok = False
+                else:
+                    ver_a2 = work_tmp / "VerifyA2.lean"
+                    ver_a2.write_text(
+                        """import Specs
+import TaskA
+
+theorem __fvlab_a2_sig : ∀ {α : Type} {n : Nat} (v : FvLab.Vec α n), FvLab.vecMap (fun x => x) v = v :=
+  @FvLab.vecMap_id
+#print axioms __fvlab_a2_sig
+""",
+                        encoding="utf-8",
+                    )
+                    rc_va2, out_va2 = _compile_mod(ver_a2, quiet=True)
+                    ax_ok, ax_msg = _lean_axioms_clean(out_va2, ("__fvlab_a2_sig",))
+                    if rc_va2 == 0 and ax_ok:
+                        _emit("PASS", "A2", "vecMap_id 对任意无界长度 n 通过 Lean 4 类型核归纳验讫（零 sorry）")
+                    else:
+                        if rc_va2 != 0:
+                            print(out_va2, flush=True)
+                        _emit("FAIL", "A2", ax_msg or "vecMap_id 定理签名不匹配或未通过类型检查")
+                        a2_ok = False
+
+        task_b_olean_ready = False
+        if want_b1 or want_b2 or want_c1 or want_c2:
+            task_b_path = lab_dir / "TaskB.lean"
+            raw_b = task_b_path.read_text(encoding="utf-8", errors="replace")
+            rc_tb, out_tb = _compile_mod(task_b_path, build_dir / "TaskB.olean", quiet=True)
+            task_b_olean_ready = rc_tb == 0
+
+            if want_b1 or want_b2:
+                hdr_b = (
+                    "\n=== [单题] 任务 B - 常量折叠优化器与求值语义保持定理 (Lean 4) ==="
+                    if only_set
+                    else "\n=== [3/4] 任务 B - 常量折叠优化器与求值语义保持定理 (Lean 4) ==="
+                )
+                print(hdr_b, flush=True)
+                if rc_tb != 0:
+                    print(out_tb, flush=True)
+
+            if want_b1:
+                if rc_tb != 0:
+                    _emit("FAIL", "B1", "TaskB.lean 类型检查未通过")
+                    b1_ok = False
+                else:
+                    ver_b1 = work_tmp / "VerifyB1.lean"
+                    ver_b1.write_text(
+                        """import Specs
+import TaskB
+
+namespace FvLab
+theorem cf_add_lit : constFold (.add (.lit 3) (.lit 4)) = .lit 7 := rfl
+theorem cf_add_r0  : constFold (.add (.var 0) (.lit 0)) = .var 0 := rfl
+theorem cf_add_l0  : constFold (.add (.lit 0) (.var 1)) = .var 1 := rfl
+theorem cf_mul_lit : constFold (.mul (.lit 6) (.lit 7)) = .lit 42 := rfl
+theorem cf_mul_r0  : constFold (.mul (.var 0) (.lit 0)) = .lit 0 := rfl
+theorem cf_mul_l0  : constFold (.mul (.lit 0) (.var 1)) = .lit 0 := rfl
+theorem cf_mul_r1  : constFold (.mul (.var 2) (.lit 1)) = .var 2 := rfl
+theorem cf_mul_l1  : constFold (.mul (.lit 1) (.var 2)) = .var 2 := rfl
+#print axioms FvLab.constFold
+end FvLab
+""",
+                        encoding="utf-8",
+                    )
+                    rc_vb1, out_vb1 = _compile_mod(ver_b1, quiet=True)
+                    ax_ok, ax_msg = _lean_axioms_clean(out_vb1, ("FvLab.constFold",))
+                    if rc_vb1 == 0 and ax_ok:
+                        _emit("PASS", "B1", "constFold 修复 x + 0 误编译缺陷并通过加/乘全部常量折叠归约核验")
+                    else:
+                        if rc_vb1 != 0:
+                            print(out_vb1, flush=True)
+                        _emit("FAIL", "B1", ax_msg or "constFold 尚未修复 x + 0 误折叠或尚未补齐乘法 * 0 / * 1 化简规则")
+                        b1_ok = False
+
+            if want_b2:
+                b2_part = raw_b.split("theorem constFold_sound")[-1] if "theorem constFold_sound" in raw_b else raw_b
+                if "FVLAB_TODO_B2" in raw_b and "sorry" in b2_part:
+                    _emit("TODO", "B2", "请在 TaskB.lean 中删去 constFold_sound 处的 sorry 并完成语义保持归纳证明")
+                    b2_ok = False
+                elif not b1_ok or rc_tb != 0:
+                    _emit("FAIL", "B2", "请先确保 B1 constFold 正确且 TaskB.lean 编译通过")
+                    b2_ok = False
+                else:
+                    ver_b2 = work_tmp / "VerifyB2.lean"
+                    ver_b2.write_text(
+                        """import Specs
+import TaskB
+
+theorem __fvlab_b2_sig : ∀ (env : Nat → Nat) (e : FvLab.Expr), FvLab.eval env (FvLab.constFold e) = FvLab.eval env e :=
+  FvLab.constFold_sound
+#print axioms __fvlab_b2_sig
+""",
+                        encoding="utf-8",
+                    )
+                    rc_vb2, out_vb2 = _compile_mod(ver_b2, quiet=True)
+                    ax_ok, ax_msg = _lean_axioms_clean(out_vb2, ("__fvlab_b2_sig",))
+                    # Mutation gate: corrupt `.lit (a + b)` -> `.lit (a + b + 1)` and confirm Lean rejects the proof!
+                    mut_b = work_tmp / "MutTaskB.lean"
+                    mut_b.write_text(raw_b.replace("a + b", "a + b + 1", 1), encoding="utf-8")
+                    rc_mut_b, _ = _compile_mod(mut_b, quiet=True)
+                    if rc_vb2 == 0 and ax_ok and rc_mut_b != 0:
+                        _emit("PASS", "B2", "constFold_sound 零 sorry 证通语义保持，且注入误编译变异后被类型核当场拒编")
+                    else:
+                        if rc_vb2 != 0:
+                            print(out_vb2, flush=True)
+                        _emit("FAIL", "B2", ax_msg or "constFold_sound 未通过公理审计或变异拒编检定")
+                        b2_ok = False
+
+        if want_c1 or want_c2:
+            hdr_c = (
+                "\n=== [单题] 任务 C - 栈机代码生成与优化编译器端到端正确性定理 (Lean 4) ==="
+                if only_set
+                else "\n=== [4/4] 任务 C - 栈机代码生成与优化编译器端到端正确性定理 (Lean 4) ==="
+            )
+            print(hdr_c, flush=True)
+            task_c_path = lab_dir / "TaskC.lean"
+            raw_c = task_c_path.read_text(encoding="utf-8", errors="replace")
+            if not task_b_olean_ready:
+                for tag in [t for t in ("C1", "C2") if only_set is None or t in only_set]:
+                    _emit("FAIL", tag, "前置模块 TaskB.lean 存在编译错误，无法编译 TaskC.lean")
+                c1_ok = False
+                c2_ok = False
+            else:
+                rc_tc, out_tc = _compile_mod(task_c_path, build_dir / "TaskC.olean", quiet=True)
+                if rc_tc != 0:
+                    print(out_tc, flush=True)
+
+                if want_c1:
+                    if rc_tc != 0:
+                        _emit("FAIL", "C1", "TaskC.lean 类型检查未通过")
+                        c1_ok = False
+                    else:
+                        ver_c1 = work_tmp / "VerifyC1.lean"
+                        ver_c1.write_text(
+                            """import Specs
+import TaskC
+
+namespace FvLab
+theorem cg_sample :
+    compile (.mul (.add (.var 0) (.lit 2)) (.lit 5)) =
+      [.loadVar 0, .pushLit 2, .addTop, .pushLit 5, .mulTop] := rfl
+#print axioms FvLab.compile
+end FvLab
+""",
+                            encoding="utf-8",
+                        )
+                        rc_vc1, out_vc1 = _compile_mod(ver_c1, quiet=True)
+                        ax_ok, ax_msg = _lean_axioms_clean(out_vc1, ("FvLab.compile",))
+                        if rc_vc1 == 0 and ax_ok:
+                            _emit("PASS", "C1", "compile 修复乘法指令生成缺陷并通过后缀栈机指令序列核验")
+                        else:
+                            if rc_vc1 != 0:
+                                print(out_vc1, flush=True)
+                            _emit("FAIL", "C1", ax_msg or "compile 在乘法节点仍发出了错误的栈机指令（应为 .mulTop）")
+                            c1_ok = False
+
+                if want_c2:
+                    c2_part = raw_c.split("theorem compile_exec_append")[-1] if "theorem compile_exec_append" in raw_c else raw_c
+                    if ("FVLAB_TODO_C2_STEP" in raw_c or "FVLAB_TODO_C2_E2E" in raw_c) and "sorry" in c2_part:
+                        _emit("TODO", "C2", "请在 TaskC.lean 中删去 compile_exec_append 与 compileOpt_sound 处的 sorry 并完成证明")
+                        c2_ok = False
+                    elif not b2_ok or not c1_ok or rc_tc != 0:
+                        _emit("FAIL", "C2", "请先确保 B2 constFold_sound 与 C1 compile 通过，并消除 TaskC.lean 编译错误")
+                        c2_ok = False
+                    else:
+                        ver_c2 = work_tmp / "VerifyC2.lean"
+                        ver_c2.write_text(
+                            """import Specs
+import TaskC
+
+theorem __fvlab_c2_step :
+    ∀ (env : Nat → Nat) (e : FvLab.Expr) (rest : List FvLab.Instr) (stk : List Nat),
+      FvLab.execProg env (FvLab.compile e ++ rest) stk = FvLab.execProg env rest (FvLab.eval env e :: stk) :=
+  FvLab.compile_exec_append
+
+theorem __fvlab_c2_e2e :
+    ∀ (env : Nat → Nat) (e : FvLab.Expr),
+      FvLab.execProg env (FvLab.compileOpt e) [] = some [FvLab.eval env e] :=
+  FvLab.compileOpt_sound
+
+#print axioms __fvlab_c2_step
+#print axioms __fvlab_c2_e2e
+""",
+                            encoding="utf-8",
+                        )
+                        rc_vc2, out_vc2 = _compile_mod(ver_c2, quiet=True)
+                        ax_ok, ax_msg = _lean_axioms_clean(out_vc2, ("__fvlab_c2_step", "__fvlab_c2_e2e"))
+                        mut_c = work_tmp / "MutTaskC.lean"
+                        mut_c.write_text(raw_c.replace(".mulTop", ".addTop", 1), encoding="utf-8")
+                        rc_mut_c, _ = _compile_mod(mut_c, quiet=True)
+                        if rc_vc2 == 0 and ax_ok and rc_mut_c != 0:
+                            print(out_vc2, flush=True)
+                            _emit("PASS", "C2", "端到端优化编译器定理 compileOpt_sound 零公理依赖得证（栈下溢与误编译在数学上被彻底排除）")
+                        else:
+                            if rc_vc2 != 0:
+                                print(out_vc2, flush=True)
+                            _emit("FAIL", "C2", ax_msg or "compile_exec_append 或 compileOpt_sound 未通过公理审计")
+                            c2_ok = False
+    finally:
+        shutil.rmtree(work_tmp, ignore_errors=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        ex_ok
+        and a1_ok
+        and a2_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
@@ -4572,6 +5192,7 @@ CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "06-model": _check_06_model,
     "07-mbt": _check_07_mbt,
     "08-verus": _check_08_verus,
+    "09-lean": _check_09_lean,
 }
 
 

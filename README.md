@@ -50,7 +50,7 @@ python fvlab.py check 01-smt
 | 06 | [labs/06-model](labs/06-model/guide.md) | `TLA+` + `Apalache` + `Quint` + `Stateright` | 并发唤醒与锁序规约的显式状态枚举、SMT 符号检验与线性化验证 |
 | 07 | [labs/07-mbt](labs/07-mbt/guide.md) | `MoonBit` | 函数内嵌契约、`Why3` `.mlw` 验证条件拆解与编译期证明擦除边界 |
 | 08 | [labs/08-verus](labs/08-verus/guide.md) | `Verus` | 无界霍尔逻辑、循环不变量、`Ghost` 幽灵序列、帧条件与 `asm!` TCB 边界 |
-| 09 | `labs/09-lean` | `Lean 4` | 依赖类型索引向量与带常量折叠优化的迷你语义保持编译器 |
+| 09 | [labs/09-lean](labs/09-lean/guide.md) | `Lean 4` | 依赖类型索引向量与带常量折叠优化的迷你语义保持编译器 |
 | 10 | `labs/10-rattle` | `anthropics/rattle` | `MIR` 操作语义、`AnTT` 证明核、自验证 O3 后端与 `asm fn` TCB 审计 |
 
 ## 实验结构
