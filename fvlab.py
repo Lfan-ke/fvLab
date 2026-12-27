@@ -294,14 +294,40 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/07-mbt",
         "tools": "MoonBit",
         "dimension": "源码内嵌契约、Why3 .mlw 验证条件与证明擦除边界",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "06-model（独立状态机模型容易与真实编译的业务代码发生漂移）",
         "goal": (
-            "在 Linux（或 Windows WSL）环境中打通 Why3 + Z3 完整运行 moon prove，编写 where 契约"
-            "与 .mbtp 逻辑规约，精读生成的 .mlw 验证条件并对照擦除契约后的编译产物。"
+            "编写 where 函数契约、无界循环不变量与 .mbtp 逻辑规约，精读生成的 Why3 .mlw 验证条件，"
+            "并通过对比无界数学整数前奏与 32 位机器整数前奏直击编译期证明擦除的 TCB 边界。"
         ),
-        "mbt_note": "本阶段深入拆解源码契约前端到 Why3 的完整降级路径。",
+        "mbt_note": "本阶段深入拆解源码契约前端到 Why3 .mlw 的完整降级路径与擦除边界。",
+        "examples": [
+            ("example.mbtp", "labs/07-mbt/example.mbtp"),
+            ("example.mbt", "labs/07-mbt/example.mbt"),
+        ],
+        "edit_files": [
+            "labs/07-mbt/specs.mbtp",
+            "labs/07-mbt/task_a.mbt",
+            "labs/07-mbt/task_b.mbt",
+            "labs/07-mbt/task_c.mbt",
+        ],
+        "readonly_files": [
+            "labs/07-mbt/example.mbtp",
+            "labs/07-mbt/example.mbt",
+            "labs/07-mbt/lib_test.mbt",
+        ],
+        "targets": [
+            ("A1", "labs/07-mbt/specs.mbtp", "valid_ring_window"),
+            ("A2", "labs/07-mbt/task_a.mbt", "ring_read_at"),
+            ("B1", "labs/07-mbt/task_b.mbt", "sum_page_strides"),
+            ("B2", "labs/07-mbt/task_b.mbt", "count_zero_slots"),
+            ("C1", "labs/07-mbt/task_c.mbt", "midpoint_tcb_gap"),
+            ("C2", "labs/07-mbt/task_c.mbt", "region_within_limit"),
+        ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+        },
     },
     {
         "num": 8,
@@ -879,6 +905,64 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "    .join();\n"
             "checker.assert_properties();\n"
             "checker.unique_state_count()\n"
+            "```",
+        ),
+    },
+    "07-mbt": {
+        "a1": (
+            "在 `specs.mbtp` 的 `valid_ring_window(head, len, cap)` 中补齐队头上界 `head < cap` 与有效长度上界 `len <= cap`。",
+            "在 `specs.mbtp` 中：\n\n"
+            "```rust\n"
+            "predicate valid_ring_window(head : Int, len : Int, cap : Int) {\n"
+            "  cap > 0 && 0 <= head && head < cap && 0 <= len && len <= cap\n"
+            "}\n"
+            "```",
+        ),
+        "a2": (
+            "用 `let rem = cap - head` 判断 `idx < rem`：未跨末尾取 `head + idx`，跨过末尾折返取 `idx - rem`。",
+            "在 `task_a.mbt` 的 `ring_read_at` 中：\n\n"
+            "```rust\n"
+            "let cap = buf.length()\n"
+            "let _ = len\n"
+            "let rem = cap - head\n"
+            "let phys = if idx < rem { head + idx } else { idx - rem }\n"
+            "buf[phys]\n"
+            "```",
+        ),
+        "b1": (
+            "循环退出条件 `!(i < n)` 只有配合 `i <= n` 才能推出 `i == n`；同时需绑定 `acc == tri_pages(i)` 作为归纳假设。",
+            "在 `task_b.mbt` 的 `sum_page_strides` 循环尾部 `where` 块中：\n\n"
+            "```rust\n"
+            "  } where {\n"
+            "    proof_invariant: 0 <= i && i <= n,\n"
+            "    proof_invariant: acc == tri_pages(i),\n"
+            '    proof_reasoning: "track i in [0, n] and acc == tri_pages(i)",\n'
+            "  }\n"
+            "```",
+        ),
+        "b2": (
+            "同时维护下标范围 `0 <= i && i <= limit`（保证循环内 `buf[i]` 不越界且退出时 `i == limit`）以及计数范围 `0 <= zeros && zeros <= i`。",
+            "在 `task_b.mbt` 的 `count_zero_slots` 循环尾部 `where` 块中：\n\n"
+            "```rust\n"
+            "  } where {\n"
+            "    proof_invariant: 0 <= i && i <= limit,\n"
+            "    proof_invariant: 0 <= zeros && zeros <= i,\n"
+            '    proof_reasoning: "bound i within [0, limit] and zeros within [0, i]",\n'
+            "  }\n"
+            "```",
+        ),
+        "c1": (
+            "在 `0 <= lo <= hi` 下，`hi - lo` 满足 `0 <= hi - lo <= hi <= 0x7fff_ffff` 永不溢出；把 `(lo + hi) / 2` 改写为 `lo + (hi - lo) / 2`。",
+            "在 `task_c.mbt` 的 `midpoint_tcb_gap(lo, hi)` 中：\n\n"
+            "```rust\n"
+            "lo + (hi - lo) / 2\n"
+            "```",
+        ),
+        "c2": (
+            "在 `0 <= limit <= 0x7fff_ffff` 且 `0 <= length <= 0x7fff_ffff` 下，`limit - length` 落在 `[-0x7fff_ffff, 0x7fff_ffff]` 内永不溢出；改为 `offset <= limit - length`。",
+            "在 `task_c.mbt` 的 `region_within_limit(offset, length, limit)` 中：\n\n"
+            "```rust\n"
+            "offset <= limit - length\n"
             "```",
         ),
     },
@@ -3418,6 +3502,500 @@ def _check_06_model(only_set: set[str] | None = None) -> tuple[int, dict[str, st
     return (0 if all_ok else 1), tasks
 
 
+def _find_moon_toolchain() -> tuple[Path | None, Path | None, Path | None]:
+    """Locate moon CLI, moonc-prove binary, and ~/.moon installation root across platforms."""
+    exe_sfx = ".exe" if sys.platform == "win32" else ""
+    raw_moon = shutil.which("moon")
+    moon_bin = Path(raw_moon).resolve() if raw_moon else (Path.home() / ".moon" / "bin" / f"moon{exe_sfx}")
+    if not moon_bin.is_file():
+        return None, None, None
+    bin_dir = moon_bin.parent
+    prove_cand = bin_dir / f"moonc-prove{exe_sfx}"
+    if not prove_cand.is_file():
+        raw_prove = shutil.which("moonc-prove")
+        prove_cand = Path(raw_prove).resolve() if raw_prove else prove_cand
+    moon_home = bin_dir.parent
+    return moon_bin, (prove_cand if prove_cand.is_file() else None), moon_home
+
+
+def _ensure_z3_for_moon() -> Path | None:
+    """Locate z3 executable (reusing Stage 1 uv venv or system PATH, provisioning on demand)."""
+    exe_sfx = ".exe" if sys.platform == "win32" else ""
+    env_z3 = os.environ.get("Z3PATH", "").strip()
+    if env_z3 and Path(env_z3).is_file():
+        return Path(env_z3).resolve()
+    candidates = [
+        ROOT / "labs" / "01-smt" / ".venv" / "Scripts" / f"z3{exe_sfx}",
+        ROOT / "labs" / "01-smt" / ".venv" / "bin" / f"z3{exe_sfx}",
+        ROOT / "labs" / "01-smt" / ".venv" / "bin" / "z3",
+        ROOT / ".venv" / "Scripts" / f"z3{exe_sfx}",
+        ROOT / ".venv" / "bin" / f"z3{exe_sfx}",
+        ROOT / ".venv" / "bin" / "z3",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand.resolve()
+    sys_z3 = shutil.which("z3")
+    if sys_z3:
+        return Path(sys_z3).resolve()
+    uv = _find_uv()
+    smt_dir = ROOT / "labs" / "01-smt"
+    if uv and smt_dir.is_dir():
+        subprocess.run([uv, "sync", "--project", str(smt_dir)], cwd=smt_dir, capture_output=True)
+        for cand in candidates:
+            if cand.is_file():
+                return cand.resolve()
+    return None
+
+
+def _run_moon_whyml_prove(
+    pkg_dir: Path,
+    *,
+    moon_bin: Path,
+    prove_bin: Path | None,
+    prelude_dir: Path | None,
+    env: dict[str, str],
+) -> tuple[int, dict[str, Any], Path | None, str]:
+    """Compile MoonBit package to WhyML (.mlw) and run Why3 + Z3 with structured JSON report."""
+    import json
+
+    verif_dir = pkg_dir / "_build" / "verif"
+    proc = subprocess.run(
+        [str(moon_bin), "prove"],
+        cwd=pkg_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    mlw_files = sorted(verif_dir.glob("*.mlw")) if verif_dir.is_dir() else []
+    mlw_path = mlw_files[0] if mlw_files else None
+    conf_path = verif_dir / "why3.conf"
+
+    if mlw_path is None or not conf_path.is_file() or prove_bin is None:
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        return (proc.returncode or 1), {}, mlw_path, combined
+
+    clean_conf_text = (
+        conf_path.read_text(encoding="utf-8", errors="replace")
+        .replace("//?/", "")
+        .replace("\\\\?\\", "")
+        .replace("timelimit = 5.000000", "timelimit = 1.500000")
+        .replace("c Z3,5.5.0 2 4000", "c Z3,5.5.0 1 2000")
+    )
+    clean_conf = verif_dir / "why3_fvlab.conf"
+    clean_conf.write_text(clean_conf_text, encoding="utf-8")
+    report_path = verif_dir / f"report_{prelude_dir.name if prelude_dir else 'default'}.json"
+
+    cmd = [
+        str(prove_bin),
+        "-prove-whyml",
+        mlw_path.as_posix(),
+        "-why3-config",
+        clean_conf.as_posix(),
+    ]
+    if prelude_dir and prelude_dir.is_dir():
+        cmd.extend(["-why3-loadpath", prelude_dir.as_posix()])
+    cmd.extend(["-proof-report-output-path", report_path.as_posix()])
+
+    r_prove = subprocess.run(
+        cmd,
+        cwd=pkg_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    report: dict[str, Any] = {}
+    if report_path.is_file():
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            report = {}
+    diag = ((r_prove.stdout or "") + "\n" + (r_prove.stderr or "")).strip()
+    return r_prove.returncode, report, mlw_path, diag
+
+
+def _extract_fn_block(clean_src: str, fn_name: str) -> str:
+    idx = clean_src.find(f"fn {fn_name}")
+    if idx == -1:
+        return ""
+    nxt = clean_src.find("pub fn ", idx + 4)
+    return clean_src[idx:] if nxt == -1 else clean_src[idx:nxt]
+
+
+def _format_why3_failures(report: dict[str, Any], prefixes: tuple[str, ...]) -> list[str]:
+    lines: list[str] = []
+    for item in report.get("failures", []):
+        goal = str(item.get("goal", ""))
+        if prefixes and not any(goal.startswith(p) for p in prefixes):
+            continue
+        expl = item.get("explanation") or item.get("headline") or "verification failed"
+        formula = item.get("goal_formula") or ""
+        res = item.get("result") or "Failed"
+        if formula:
+            lines.append(f"  - Why3 VC `{goal}` [{expl} / {res}]: `{formula}`")
+        else:
+            lines.append(f"  - Why3 VC `{goal}` [{expl} / {res}]")
+    return lines
+
+
+def _check_07_mbt(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    import tempfile
+
+    meta = LAB_BY_ID["07-mbt"]
+    lab_dir = ROOT / "labs" / "07-mbt"
+    all_tags = [str(t).upper() for t, _r, _f in meta.get("targets", [])]
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a1 = only_set is None or "A1" in only_set
+    want_a2 = only_set is None or "A2" in only_set
+    want_b1 = only_set is None or "B1" in only_set
+    want_b2 = only_set is None or "B2" in only_set
+    want_c1 = only_set is None or "C1" in only_set
+    want_c2 = only_set is None or "C2" in only_set
+
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+
+    moon_bin, prove_bin, moon_home = _find_moon_toolchain()
+    z3_bin = _ensure_z3_for_moon()
+    if not moon_bin or not moon_home:
+        for tag in active_tags:
+            _emit("FAIL", tag, "未找到 MoonBit 工具链（moon），请确认已安装至 ~/.moon/bin 或加入 PATH")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+    if not z3_bin:
+        for tag in active_tags:
+            _emit("FAIL", tag, "未找到 Z3 求解器，请先执行 `uv sync --project labs/01-smt` 或设置 Z3PATH")
+        print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+        return 1, tasks
+
+    math_prelude = moon_home / "lib" / "prelude_proof"
+    mach_prelude = moon_home / "lib" / "prelude_proof_machine_int"
+    clean_env = os.environ.copy()
+    clean_env["Z3PATH"] = str(z3_bin)
+    clean_env["NO_COLOR"] = "1"
+
+    tmp_base = _fvlab_cache_root() / "tmp"
+    tmp_base.mkdir(parents=True, exist_ok=True)
+    work_tmp = Path(tempfile.mkdtemp(prefix="mbt-07-", dir=str(tmp_base)))
+
+    ex_ok = True
+    a1_ok = True
+    a2_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    try:
+        pkg_dir = work_tmp / "pkg"
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        for item in lab_dir.iterdir():
+            if item.is_file() and (
+                item.name in ("moon.mod", "moon.pkg")
+                or item.suffix in (".mbt", ".mbtp")
+            ):
+                shutil.copy2(item, pkg_dir / item.name)
+
+        # Authoritative verification harnesses so weakened user contracts cannot false-pass
+        (pkg_dir / "_fvlab_verify.mbt").write_text(
+            """pub fn __fvlab_verify_a1(h : Int, l : Int, c : Int) -> Int
+where {
+  proof_ensure: _r =>
+    (!valid_ring_window(h, l, c) ||
+      (c > 0 && 0 <= h && h < c && 0 <= l && l <= c)) &&
+    (!(c > 0 && 0 <= h && h < c && 0 <= l && l <= c) ||
+      valid_ring_window(h, l, c)),
+} {
+  0
+}
+
+pub fn __fvlab_verify_a2(
+  buf : FixedArray[Int],
+  head : Int,
+  len : Int,
+  idx : Int,
+) -> Int
+where {
+  proof_require: buf.length() > 0 &&
+    0 <= head &&
+    head < buf.length() &&
+    0 <= len &&
+    len <= buf.length() &&
+    0 <= idx &&
+    idx < len,
+  proof_ensure: res =>
+    res ==
+      buf[if idx < buf.length() - head {
+        head + idx
+      } else {
+        idx - (buf.length() - head)
+      }],
+} {
+  ring_read_at(buf, head, len, idx)
+}
+
+pub fn __fvlab_verify_b1(n : Int) -> Int
+where {
+  proof_require: 0 <= n,
+  proof_ensure: res => res == n * (n + 1) / 2,
+} {
+  sum_page_strides(n)
+}
+
+pub fn __fvlab_verify_b2(buf : FixedArray[Int], limit : Int) -> Int
+where {
+  proof_require: 0 <= limit && limit <= buf.length(),
+  proof_ensure: res => 0 <= res && res <= limit,
+} {
+  count_zero_slots(buf, limit)
+}
+""",
+            encoding="utf-8",
+        )
+
+        hdr_1 = (
+            "=== [单题前置] MoonBit 类型与契约语法检查 (moon check) ==="
+            if only_set
+            else "=== [1/4] MoonBit 类型、黑盒测试与 Why3 .mlw 生成 ==="
+        )
+        print(hdr_1, flush=True)
+        r_check = subprocess.run(
+            [str(moon_bin), "check"],
+            cwd=pkg_dir,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        chk_out = ((r_check.stdout or "") + "\n" + (r_check.stderr or "")).strip()
+        if chk_out:
+            print(chk_out, flush=True)
+        if r_check.returncode != 0:
+            for tag in active_tags:
+                _emit("FAIL", tag, "MoonBit 编译或契约类型检查未通过（请先修复上方语法/类型报错）")
+            print(f"\nSummary: 0/{len(active_tags)} passed", flush=True)
+            return 1, tasks
+
+        r_test = subprocess.run(
+            [str(moon_bin), "test"],
+            cwd=pkg_dir,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        test_out = (r_test.stdout or "") + "\n" + (r_test.stderr or "")
+        if only_set is None:
+            print(test_out.strip(), flush=True)
+
+        _math_rc, math_rep, mlw_path, math_diag = _run_moon_whyml_prove(
+            pkg_dir,
+            moon_bin=moon_bin,
+            prove_bin=prove_bin,
+            prelude_dir=math_prelude,
+            env=clean_env,
+        )
+        if not math_rep and math_diag:
+            print(math_diag, flush=True)
+
+        if only_set is None and mlw_path and mlw_path.is_file():
+            mlw_lines = mlw_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            preview = "\n".join(mlw_lines[:34])
+            print(
+                f"\n--- [Why3 .mlw 中间式摘录 ({mlw_path.name} 前 34 行)] ---\n{preview}\n--- [摘录结束] ---",
+                flush=True,
+            )
+
+        failed_math_goals = {str(f.get("goal", "")) for f in math_rep.get("failures", [])}
+        if any(g.startswith("example_0_") for g in failed_math_goals) or "[FAIL]" in test_out and "example_0_smoke" in test_out:
+            ex_ok = False
+
+        if want_a1 or want_a2:
+            hdr_a = (
+                "\n=== [单题] 任务 A - .mbtp 逻辑谓词与无界环形槽位契约 (Why3 + Z3) ==="
+                if only_set
+                else "\n=== [2/4] 任务 A - .mbtp 逻辑谓词与无界环形槽位契约 (Why3 + Z3) ==="
+            )
+            print(hdr_a, flush=True)
+
+            if want_a1:
+                a1_fails = _format_why3_failures(math_rep, ("__fvlab_verify_a1",))
+                if math_rep.get("summary") and not a1_fails:
+                    _emit("PASS", "A1", "specs.mbtp 谓词 valid_ring_window 与环形窗口充要约束等价得证")
+                else:
+                    for ln in a1_fails:
+                        print(ln, flush=True)
+                    _emit("FAIL", "A1", "valid_ring_window 谓词约束不完整或过强（需同时含 cap > 0、0 <= head < cap、0 <= len <= cap）")
+                    a1_ok = False
+
+            if want_a2:
+                a2_fails = _format_why3_failures(math_rep, ("ring_read_at", "__fvlab_verify_a2"))
+                a2_rt_fail = "verify_a2_ring_wrap_runtime" in test_out and ("FAILED" in test_out or "failed" in test_out)
+                if math_rep.get("summary") and not a2_fails and not a2_rt_fail:
+                    _emit("PASS", "A2", "ring_read_at 对任意无界容量 FixedArray 通过数组越界与后置槽位证明")
+                else:
+                    for ln in a2_fails:
+                        print(ln, flush=True)
+                    if a2_rt_fail:
+                        print("  - 运行时黑盒单测 `verify_a2_ring_wrap_runtime` 未通过", flush=True)
+                    _emit("FAIL", "A2", "ring_read_at 跨尾折返越界或前置依赖 valid_ring_window 尚未修好")
+                    a2_ok = False
+
+        if want_b1 or want_b2:
+            hdr_b = (
+                "\n=== [单题] 任务 B - 无界循环不变量归纳证明 (Why3 + Z3) ==="
+                if only_set
+                else "\n=== [3/4] 任务 B - 无界循环不变量归纳证明 (Why3 + Z3) ==="
+            )
+            print(hdr_b, flush=True)
+            clean_b = _strip_code_comments((lab_dir / "task_b.mbt").read_text(encoding="utf-8", errors="replace"), ".mbt")
+            b_rt_fail = "verify_b_loops_runtime" in test_out and ("FAILED" in test_out or "failed" in test_out)
+
+            if want_b1:
+                b1_block = _extract_fn_block(clean_b, "sum_page_strides")
+                b1_fails = _format_why3_failures(math_rep, ("sum_page_strides", "__fvlab_verify_b1"))
+                if "for " not in b1_block:
+                    _emit("FAIL", "B1", "请保留 sum_page_strides 中的 for 循环并通过 proof_invariant 完成归纳证明")
+                    b1_ok = False
+                elif math_rep.get("summary") and not b1_fails and not b_rt_fail:
+                    _emit("PASS", "B1", "sum_page_strides 循环不变量对全部无界 n >= 0 归纳证通 tri_pages(n)")
+                else:
+                    for ln in b1_fails:
+                        print(ln, flush=True)
+                    _emit("FAIL", "B1", "sum_page_strides 循环不变量不足以推出后置条件（需同时约束 0 <= i <= n 与 acc == tri_pages(i)）")
+                    b1_ok = False
+
+            if want_b2:
+                b2_block = _extract_fn_block(clean_b, "count_zero_slots")
+                b2_fails = _format_why3_failures(math_rep, ("count_zero_slots", "__fvlab_verify_b2"))
+                if "for " not in b2_block:
+                    _emit("FAIL", "B2", "请保留 count_zero_slots 中的 for 循环并通过 proof_invariant 完成归纳证明")
+                    b2_ok = False
+                elif math_rep.get("summary") and not b2_fails and not b_rt_fail:
+                    _emit("PASS", "B2", "count_zero_slots 循环不变量同时证通 FixedArray 零越界与计数上下界")
+                else:
+                    for ln in b2_fails:
+                        print(ln, flush=True)
+                    if b_rt_fail:
+                        print("  - 运行时黑盒单测 `verify_b_loops_runtime` 未通过", flush=True)
+                    _emit("FAIL", "B2", "count_zero_slots 循环不变量不足或运行时计数错误（需约束 0 <= i <= limit 与 0 <= zeros <= i）")
+                    b2_ok = False
+
+        if want_c1 or want_c2:
+            hdr_c = (
+                "\n=== [单题] 任务 C - 证明擦除与 32 位机器整数 TCB 裂缝检验 ==="
+                if only_set
+                else "\n=== [4/4] 任务 C - 证明擦除与 32 位机器整数 TCB 裂缝检验 ==="
+            )
+            print(hdr_c, flush=True)
+
+            mach_dir = work_tmp / "mach_pkg"
+            mach_dir.mkdir(parents=True, exist_ok=True)
+            for fname in ("moon.mod", "moon.pkg", "task_c.mbt"):
+                shutil.copy2(lab_dir / fname, mach_dir / fname)
+            (mach_dir / "_fvlab_verify_c.mbt").write_text(
+                """pub fn __fvlab_verify_c1(lo : Int, hi : Int) -> Int
+where {
+  proof_require: 0 <= lo && lo <= hi,
+  proof_ensure: res => lo <= res && res <= hi && res == lo + (hi - lo) / 2,
+} {
+  midpoint_tcb_gap(lo, hi)
+}
+
+pub fn __fvlab_verify_c2(offset : Int, length : Int, limit : Int) -> Bool
+where {
+  proof_require: 0 <= offset && 0 <= length && 0 <= limit,
+  proof_ensure: ok => ok == (offset <= limit - length),
+} {
+  region_within_limit(offset, length, limit)
+}
+""",
+                encoding="utf-8",
+            )
+            _mach_rc, mach_rep, _mach_mlw, mach_diag = _run_moon_whyml_prove(
+                mach_dir,
+                moon_bin=moon_bin,
+                prove_bin=prove_bin,
+                prelude_dir=mach_prelude,
+                env=clean_env,
+            )
+            if not mach_rep and mach_diag:
+                print(mach_diag, flush=True)
+
+            if want_c1:
+                c1_math_fails = _format_why3_failures(math_rep, ("midpoint_tcb_gap",))
+                c1_mach_fails = _format_why3_failures(mach_rep, ("midpoint_tcb_gap", "__fvlab_verify_c1"))
+                c1_rt_fail = "verify_c1_32bit_midpoint_runtime" in test_out
+                if not c1_math_fails and (c1_mach_fails or c1_rt_fail):
+                    print(
+                        "  [TCB 裂缝复现] 默认无界数学整数前奏 (prelude_proof) 判定 midpoint_tcb_gap: VALID（证明假绿！）",
+                        flush=True,
+                    )
+                if mach_rep.get("summary") and not c1_math_fails and not c1_mach_fails and not c1_rt_fail:
+                    _emit("PASS", "C1", "midpoint_tcb_gap 同时通过无界数学前奏、32 位机器整数前奏与大整数运行时检验")
+                else:
+                    for ln in (c1_math_fails or c1_mach_fails):
+                        print(ln, flush=True)
+                    if c1_rt_fail:
+                        print(
+                            "  - 擦除契约后 32 位黑盒单测 `verify_c1_32bit_midpoint_runtime` 溢出失败（0x4000_0000 + 0x6000_0000 回绕为负数）",
+                            flush=True,
+                        )
+                    _emit("FAIL", "C1", "midpoint_tcb_gap 在 32 位有界机器整数前奏 (prelude_proof_machine_int) 下存在加法溢出")
+                    c1_ok = False
+
+            if want_c2:
+                c2_math_fails = _format_why3_failures(math_rep, ("region_within_limit",))
+                c2_mach_fails = _format_why3_failures(mach_rep, ("region_within_limit", "__fvlab_verify_c2"))
+                c2_rt_fail = "verify_c2_32bit_region_runtime" in test_out
+                if not c2_math_fails and (c2_mach_fails or c2_rt_fail):
+                    print(
+                        "  [TCB 裂缝复现] 默认无界数学整数前奏 (prelude_proof) 判定 region_within_limit: VALID（证明假绿！）",
+                        flush=True,
+                    )
+                if mach_rep.get("summary") and not c2_math_fails and not c2_mach_fails and not c2_rt_fail:
+                    _emit("PASS", "C2", "region_within_limit 同时通过无界数学前奏、32 位机器整数前奏与防溢出边界单测")
+                else:
+                    for ln in (c2_math_fails or c2_mach_fails):
+                        print(ln, flush=True)
+                    if c2_rt_fail:
+                        print(
+                            "  - 擦除契约后 32 位黑盒单测 `verify_c2_32bit_region_runtime` 溢出绕过（0x5000_0000 + 0x5000_0000 回绕为负数误判放行）",
+                            flush=True,
+                        )
+                    _emit("FAIL", "C2", "region_within_limit 在 32 位有界机器整数前奏 (prelude_proof_machine_int) 下存在加法溢出")
+                    c2_ok = False
+    finally:
+        shutil.rmtree(work_tmp, ignore_errors=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        ex_ok
+        and a1_ok
+        and a2_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
@@ -3425,6 +4003,7 @@ CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "04-conc": _check_04_conc,
     "05-dst": _check_05_dst,
     "06-model": _check_06_model,
+    "07-mbt": _check_07_mbt,
 }
 
 

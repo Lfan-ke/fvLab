@@ -12,7 +12,7 @@
 | [04-conc](../labs/04-conc/guide.md) | `Loom`、`Elle` | 无锁计数/队列与并发读写历史 | 放松 `Acquire`/`Release` 抓交错；构造读写环报违例 | 白盒原子内存序与黑盒并发历史检验 |
 | [05-dst](../labs/05-dst/guide.md) | `MadSim` | 异步消息重传、超时与节点重启 | 丢包与分区找出状态分裂并凭单一种子重放 | 驯服异步与调度不确定性 |
 | [06-model](../labs/06-model/guide.md) | `TLA+`、`Apalache`、`Quint`、`Stateright` | 双线程 `pipe` 唤醒、双锁与微型复制协议 | 漏写唤醒或反序加锁导出最短反例 | 刻画死锁、活锁与线性化自由度 |
-| `07-mbt` | `MoonBit` `moon prove` | 契约、`.mbtp` 逻辑文件与 `.mlw` | 跑通 `Why3` 证明并对比 `moonc build` 产物 | 理解证明擦除与中间验证层 |
+| [07-mbt](../labs/07-mbt/guide.md) | `MoonBit` `moon prove` | 契约、`.mbtp` 逻辑文件与 `.mlw` | 跑通 `Why3` 双前奏证明并对比擦除契约产物 | 理解证明擦除与中间验证层 |
 | `08-verus` | `Verus` | 无界二分查找与抽象 `RingBuf` | 改错循环不变量或终止度量触发拒签 | Ghost 状态、帧条件与契约组合 |
 | `09-lean` | `Lean 4` | `Vec α n` 与迷你表达式编译器 | 篡改常量折叠规则后类型检查拒编 | 理解 Curry-Howard 与语义保持编译 |
 | `10-rattle` | `anthropics/rattle` | `Vec::at`、`MIR`、`AnTT`、O3 后端与 `zlib` | 反汇编验消除边界检查；审计 `asm fn` TCB | 端到端机器码验证与 TCB 界定 |
@@ -58,8 +58,8 @@
 ### 阶段 7 - MoonBit 演绎契约与中间式
 
 - **承接动因**：独立状态机规约容易与真实业务源码脱节，需要观察“把契约直接写进源码函数签名”的演绎验证工具链。
-- **核心训练**：在 Linux（或 Windows WSL）环境中配通 `Why3` 与 `Z3` 运行完整 `moon prove`，编写 `where` 函数契约与 `.mbtp` 逻辑规约，精读生成的 `.mlw` 验证条件。
-- **验收标准**：证明全部契约通过，并对照 `moonc build` 擦除契约后的编译产物定位未验证后端的信任边界。
+- **核心训练**：通过 `Why3` 与 `Z3` 驱动 `moon prove`，编写 `where` 函数契约、无界循环 `proof_invariant` 与 `.mbtp` 逻辑规约，精读生成的 `.mlw` 验证条件，并对比无界数学整数前奏（`prelude_proof`）与 32 位有界机器整数前奏（`prelude_proof_machine_int`）。
+- **验收标准**：全部契约通过双前奏证明与黑盒测试，亲手复现并修补编译期擦除契约后的 32 位整数回绕 TCB 裂缝。
 
 ### 阶段 8 - Rust Verus 无界验证
 

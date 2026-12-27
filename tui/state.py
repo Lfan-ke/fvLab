@@ -45,6 +45,7 @@ IGNORE_FILES = {
     "4913",
     "Thumbs.db",
     "desktop.ini",
+    "pkg.generated.mbti",
 }
 
 IGNORE_SUFFIXES = (
