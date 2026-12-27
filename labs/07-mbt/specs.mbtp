@@ -9,7 +9,8 @@
 // 3. 当前有效元素个数不超过容量：0 <= len && len <= cap。
 predicate valid_ring_window(head : Int, len : Int, cap : Int) {
   // BUG: 当前漏掉了队头上界 head < cap 与有效长度上界 len <= cap，导致后续槽位换算无法排除数组越界！
-  cap > 0 && 0 <= head && 0 <= len
+  // cap > 0 && 0 <= head && 0 <= len
+  cap > 0 && 0 <= head && head < cap && 0 <= len && len <= cap
 }
 
 // 只读逻辑辅助函数：把逻辑偏移 idx 映射为物理数组槽位（供 task_a.mbt 后置契约引用）

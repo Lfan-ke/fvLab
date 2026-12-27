@@ -17,7 +17,7 @@ where {
   proof_ensure: res => lo <= res && res <= hi && res == lo + (hi - lo) / 2,
 } {
   // BUG: 无界数学整数模型下证明假绿，32 位机器整数前奏与真实运行时均发生有符号加法溢出！
-  (lo + hi) / 2
+  lo + (hi - lo) / 2 // (lo + hi) / 2
 }
 
 /// C2: 修复在默认数学整数证明下“全绿通过”、但在 32 位机器整数下因加法回绕导致越界放行的区间检查函数。
@@ -36,5 +36,5 @@ where {
   proof_ensure: ok => ok == (offset <= limit - length),
 } {
   // BUG: 无界数学整数模型下证明假绿，32 位机器整数下 offset + length 溢出为负数导致边界绕过！
-  offset + length <= limit
+  offset <= limit - length // offset + length <= limit
 }

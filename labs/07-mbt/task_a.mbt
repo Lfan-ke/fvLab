@@ -25,8 +25,16 @@ where {
   proof_ensure: res => res == buf[ring_phys_slot(head, idx, buf.length())],
 } {
   let cap = buf.length()
-  let _ = (cap, len)
+  // let _ = (cap, len)
   // BUG: 未处理跨末尾折返，当 head + idx >= cap 时直接触发数组越界且违背后置契约！
-  let phys = head + idx
+  // let phys = head + idx
+  // buf[phys]
+
+  let rem = cap - head
+  let phys = if idx < rem {
+    head + idx
+  } else {
+    idx - rem
+  }
   buf[phys]
 }

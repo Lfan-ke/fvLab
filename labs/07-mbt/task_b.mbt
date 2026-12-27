@@ -22,7 +22,9 @@ where {
     acc
   } where {
     // BUG: 当前循环不变量过弱，请补全 i 的上界约束以及 acc 与 tri_pages(i) 的归纳等式
-    proof_invariant: 0 <= i,
+    // proof_invariant: 0 <= i,
+    proof_invariant: 0 <= i && i <= n,
+    proof_invariant: acc == tri_pages(i),
     proof_reasoning: "track i in [0, n] and acc == tri_pages(i)",
   }
 }
@@ -45,7 +47,9 @@ where {
     zeros
   } where {
     // BUG: 仅约束了 0 <= i，缺少 i <= limit 以及 zeros 与当前已扫步数 i 的范围关系（0 <= zeros <= i）
-    proof_invariant: 0 <= i,
+    // proof_invariant: 0 <= i,
+    proof_invariant: 0 <= i && i <= limit,
+    proof_invariant: 0 <= zeros && zeros <= i,
     proof_reasoning: "bound i within [0, limit] and zeros within [0, i]",
   }
 }
