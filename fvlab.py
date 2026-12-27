@@ -420,14 +420,42 @@ LABS: list[dict[str, Any]] = [
         "dir": "labs/10-rattle",
         "tools": "anthropics/rattle",
         "dimension": "MIR 形式语义、AnTT 证明核、自验证 O3 后端与 x86-model",
-        "status": "LOCKED",
+        "status": "OPEN",
         "wdt": "heavy",
         "prev": "09-lean（将语义保持编译从教学玩具推进到真实 x86-64 ELF 机器码工具链）",
         "goal": (
-            "编译 Vec::at 与 #[total] 契约并反汇编核验边界检查消除；逐层审计表层前端、"
-            "MIR 操作语义、AnTT 立方类型论内核、自验证 O3 后端与 zlib 手写 asm fn 的真实 TCB。"
+            "编译 Vec::at 与 #[total] 契约并反汇编核验边界检查消除；在 AnTT 与 antt-core 双内核上"
+            "证通笛卡尔立方函数外延性与 asm fn 路径汇合；逐层审计 Rattle 全栈与 x86-model 的真实 TCB。"
         ),
         "mbt_note": "闭合从阶段 1 埋下的“图纸审核与按图施工”编译信任链主线。",
+        "examples": [
+            ("rattle_exhibits.rt", "labs/10-rattle/snippets/rattle_exhibits.rt"),
+            ("Example.antt", "labs/10-rattle/antt/src/Example.antt"),
+            ("example.rs", "labs/10-rattle/src/example.rs"),
+        ],
+        "edit_files": [
+            "labs/10-rattle/src/task_a.rs",
+            "labs/10-rattle/antt/src/TaskB.antt",
+            "labs/10-rattle/src/task_c.rs",
+        ],
+        "readonly_files": [
+            "labs/10-rattle/snippets/rattle_exhibits.rt",
+            "labs/10-rattle/src/example.rs",
+            "labs/10-rattle/src/specs.rs",
+            "labs/10-rattle/antt/src/Example.antt",
+            "labs/10-rattle/antt/src/Specs.antt",
+        ],
+        "targets": [
+            ("A1", "labs/10-rattle/src/task_a.rs", "rattle_vec_at_u64"),
+            ("A2", "labs/10-rattle/src/task_a.rs", "audit_fn_asm_eliminates_bounds_check"),
+            ("B1", "labs/10-rattle/antt/src/TaskB.antt", "cubical_funext"),
+            ("B2", "labs/10-rattle/antt/src/TaskB.antt", "verify_asm_linked_executable"),
+            ("C1", "labs/10-rattle/src/task_c.rs", "classify_rattle_component"),
+            ("C2", "labs/10-rattle/src/task_c.rs", "evaluate_verdict_boundary"),
+        ],
+        "target_deps": {
+            "A2": ["A1", "A2"],
+        },
     },
 ]
 
@@ -1228,6 +1256,117 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "```",
         ),
     },
+    "10-rattle": {
+        "a1": (
+            "对照 `snippets/rattle_exhibits.rt` 中的 `Vec::at`：当调用点已保证 `index < slice.len()` 时，改用裸指针偏移解引用 `unsafe { *slice.as_ptr().add(index) }` 以彻底消除运行时 `cmp` + `panic_bounds_check` 分支。",
+            "在 `src/task_a.rs` 的 `rattle_vec_at_u64` 中，删去 `FVLAB_TODO_A1` 与 `slice[index]`：\n\n"
+            "```rust\n"
+            "#[unsafe(no_mangle)]\n"
+            "pub unsafe fn rattle_vec_at_u64(slice: &[u64], index: usize) -> u64 {\n"
+            "    unsafe { *slice.as_ptr().add(index) }\n"
+            "}\n"
+            "```",
+        ),
+        "a2": (
+            "逐行检查 `fn_asm.lines()`：先检查原始行是否含 `\"panic_bounds_check\"`，再用 `example_0_parse_mnemonic(line)` 取出小写助记符判断比较（`cmp`/`subs`）、条件跳转（`jae`/`jbe`/`jb`/`ja`/`je`/`jne`/`jg`/`jl`/`jge`/`jle`/`b.hs`/`b.cs`/`b.lo`/`cbz`/`cbnz`）、陷阱（`ud2`/`brk`）与返回（`ret`）。",
+            "在 `src/task_a.rs` 的 `audit_fn_asm_eliminates_bounds_check` 中：\n\n"
+            "```rust\n"
+            "pub fn audit_fn_asm_eliminates_bounds_check(fn_asm: &str) -> DisasmReport {\n"
+            "    let mut has_cmp = false;\n"
+            "    let mut has_cond_branch = false;\n"
+            "    let mut has_panic_call = false;\n"
+            "    let mut has_ret = false;\n"
+            "    for line in fn_asm.lines() {\n"
+            "        if line.contains(\"panic_bounds_check\") {\n"
+            "            has_panic_call = true;\n"
+            "        }\n"
+            "        let Some(raw_mn) = example_0_parse_mnemonic(line) else { continue; };\n"
+            "        let mn = raw_mn.to_ascii_lowercase();\n"
+            "        match mn.as_str() {\n"
+            "            \"cmp\" | \"subs\" => has_cmp = true,\n"
+            "            \"jae\" | \"jbe\" | \"jb\" | \"ja\" | \"je\" | \"jne\" | \"jg\" | \"jl\"\n"
+            "            | \"jge\" | \"jle\" | \"b.hs\" | \"b.cs\" | \"b.lo\" | \"cbz\" | \"cbnz\" => {\n"
+            "                has_cond_branch = true;\n"
+            "            }\n"
+            "            \"ud2\" | \"brk\" => has_panic_call = true,\n"
+            "            \"ret\" => has_ret = true,\n"
+            "            _ => {}\n"
+            "        }\n"
+            "    }\n"
+            "    DisasmReport {\n"
+            "        has_cmp,\n"
+            "        has_cond_branch,\n"
+            "        has_panic_call,\n"
+            "        is_zero_check_leaf: has_ret && !has_cmp && !has_cond_branch && !has_panic_call,\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+        "b1": (
+            "在 `AnTT` 笛卡尔立方类型论中，`h x` 的类型是 `f x ≡ g x`，本质上是一个吃进区间维度 `i : 𝕀` 返回 `B` 的函数；交换 `i : 𝕀` 与 `x : A` 的绑定顺序即可直接构造 `f ≡ g`。",
+            "在 `antt/src/TaskB.antt` 中将 `?fvlab_todo_b1` 替换为：\n\n"
+            "```antt\n"
+            "pub cubical_funext : {A B : Type 0} (f g : A → B) → ((x : A) → f x ≡ g x) → f ≡ g\n"
+            "cubical_funext f g h = λ i x. h x i\n"
+            "```",
+        ),
+        "b2": (
+            "对输入 `x`：已知 `h_asm x : asm_elf x ≡ twin x`、`h_ref x : ref_mir x ≡ twin x`、`h_spec x : ref_mir x ≡ spec x`。先用 `sym (h_ref x)` 反转为 `twin x ≡ ref_mir x`，再用中缀路径复合 `∙` 依次串联三段路径。",
+            "在 `antt/src/TaskB.antt` 中将 `?fvlab_todo_b2` 替换为：\n\n"
+            "```antt\n"
+            "pub verify_asm_linked_executable :\n"
+            "    (spec ref_mir twin asm_elf : Sem)\n"
+            "    → AsmImplements asm_elf twin\n"
+            "    → RefMatchesTwin ref_mir twin\n"
+            "    → MirVerified ref_mir spec\n"
+            "    → ExecutableMeetsSpec asm_elf spec\n"
+            "verify_asm_linked_executable spec ref_mir twin asm_elf h_asm h_ref h_spec x =\n"
+            "    h_asm x ∙ sym (h_ref x) ∙ h_spec x\n"
+            "```",
+        ),
+        "c1": (
+            "核对 `snippets/rattle_exhibits.rt` 展品 4：凡输出证明项交 `AnTT` 验算者（Polonius 借用检查器、MIR 证明生成器、O3 后端、手写 `asm fn`）皆为 `CheckedByAnTT`；表层前端、`AnTT` 核与缓存、`x86-model` 属于 `TrustedCoreTcb`；外部 C FFI 属于 `ExternalAxiomDropsElfGuarantee`。",
+            "在 `src/task_c.rs` 的 `classify_rattle_component` 中：\n\n"
+            "```rust\n"
+            "pub fn classify_rattle_component(component: RattleComponent) -> TrustRole {\n"
+            "    match component {\n"
+            "        RattleComponent::SurfaceToMirFrontend => TrustRole::TrustedCoreTcb,\n"
+            "        RattleComponent::PoloniusBorrowChecker => TrustRole::CheckedByAnTT,\n"
+            "        RattleComponent::MirProofGenerator => TrustRole::CheckedByAnTT,\n"
+            "        RattleComponent::VerifiedO3BackendCodegen => TrustRole::CheckedByAnTT,\n"
+            "        RattleComponent::InlineAsmFnBody => TrustRole::CheckedByAnTT,\n"
+            "        RattleComponent::ForeignCFfiContract => TrustRole::ExternalAxiomDropsElfGuarantee,\n"
+            "        RattleComponent::AnTTKernelAndCache => TrustRole::TrustedCoreTcb,\n"
+            "        RattleComponent::X86AndLinux618Model => TrustRole::TrustedCoreTcb,\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+        "c2": (
+            "核对 `primer.md` 与 `snippets/rattle_exhibits.rt`：无外部 FFI 的安全/`unsafe` 代码与受支持 CPU 上的 `asm fn` 均享 `GuaranteedNoUbAndMeetsContract`；调用点栈溢出属 `AllowedResourceAbortInTheorem`；自写 `/proc/self/mem` 与挂载 `uprobe`/调试器属 `ViolatesEnvironmentAssumption`；计时与缓存侧信道属 `OutOfScopeNoClaim`。",
+            "在 `src/task_c.rs` 的 `evaluate_verdict_boundary` 中：\n\n"
+            "```rust\n"
+            "pub fn evaluate_verdict_boundary(scenario: ExecutionScenario) -> VerdictBoundary {\n"
+            "    match scenario {\n"
+            "        ExecutionScenario::PureSafeAndUnsafeRustNoForeign\n"
+            "        | ExecutionScenario::InlineAvx512AsmFnOnSupportedCpu => {\n"
+            "            VerdictBoundary::GuaranteedNoUbAndMeetsContract\n"
+            "        }\n"
+            "        ExecutionScenario::CallSiteStackOverflowAtRuntime => {\n"
+            "            VerdictBoundary::AllowedResourceAbortInTheorem\n"
+            "        }\n"
+            "        ExecutionScenario::SelfWriteViaProcSelfMem\n"
+            "        | ExecutionScenario::AttachedUprobeOrPtraceDebugger => {\n"
+            "            VerdictBoundary::ViolatesEnvironmentAssumption\n"
+            "        }\n"
+            "        ExecutionScenario::TimingAndCacheSideChannelLeak => {\n"
+            "            VerdictBoundary::OutOfScopeNoClaim\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "```",
+        ),
+    },
 }
 
 # Verified 0-Token.Error Pygments lexer mapping across all 10 stages
@@ -1243,8 +1382,12 @@ LEXER_BY_EXT_OR_LANG: dict[str, str] = {
     "mbt": "rust",
     "moonbit": "rust",
     ".rtl": "rust",
+    ".rt": "rust",
     "rtl": "rust",
+    "rt": "rust",
     "rattle": "rust",
+    ".antt": "lean4",
+    "antt": "lean4",
     ".mlw": "ocaml",
     "mlw": "ocaml",
     "why3": "ocaml",
@@ -1327,9 +1470,9 @@ def strip_ansi(text: str) -> str:
 def _strip_code_comments(src: str, suffix: str) -> str:
     """Strip single-line and block comments while preserving string literals."""
     ext = suffix.lower()
-    c_like = ext in (".rs", ".c", ".h", ".mbt", ".mbtp", ".mbti", ".rtl", ".qnt")
+    c_like = ext in (".rs", ".c", ".h", ".mbt", ".mbtp", ".mbti", ".rtl", ".rt", ".qnt")
     py_like = ext in (".py",)
-    lean_like = ext in (".lean",)
+    lean_like = ext in (".lean", ".antt")
     tla_like = ext in (".tla", ".mlw")
 
     out: list[str] = []
@@ -1535,6 +1678,7 @@ def find_def_line(path: Path, symbol: str | int) -> int | None:
             rf"^\s*(?:private\s+|noncomputable\s+|partial\s+|unsafe\s+)*"
             rf"(?:def|theorem|lemma|inductive|structure|abbrev|axiom|opaque)\s+{sym}\b"
         ),
+        re.compile(rf"^\s*(?:(?:abbrev|unfoldable)\s+)?(?:pub\s+)?{sym}\s*(?:\{{[^}}]*\}}\s*)*:"),
         re.compile(
             rf"^\s*(?:let(?:\s+rec|\s+ghost)?|predicate|function|goal|lemma|axiom|val)\s+{sym}\b"
         ),
@@ -5183,6 +5327,663 @@ theorem __fvlab_c2_e2e :
     return (0 if all_ok else 1), tasks
 
 
+def _check_10_rattle(only_set: set[str] | None = None) -> tuple[int, dict[str, str]]:
+    import platform
+    import tempfile
+
+    lab_dir = ROOT / "labs" / "10-rattle"
+    rustc = shutil.which("rustc")
+    cargo = shutil.which("cargo")
+    if not rustc or not cargo:
+        print("错误: 未在 PATH 中找到 `rustc` 或 `cargo`。", flush=True)
+        return 2, {}
+
+    tasks: dict[str, str] = {}
+
+    def _emit(verdict: str, tag: str, msg: str) -> None:
+        print(f"[{verdict}] {tag} {msg}", flush=True)
+        _merge_lattice(
+            tasks,
+            tag,
+            "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
+        )
+
+    all_tags = ("A1", "A2", "B1", "B2", "C1", "C2")
+    active_tags = [t for t in all_tags if only_set is None or t in only_set]
+    want_a1 = "A1" in active_tags
+    want_a2 = "A2" in active_tags
+    want_b1 = "B1" in active_tags
+    want_b2 = "B2" in active_tags
+    want_c1 = "C1" in active_tags
+    want_c2 = "C2" in active_tags
+
+    if sys.platform == "win32" and Path("E:/").is_dir():
+        cache_root = Path("E:/fvlab-cache")
+    else:
+        cache_root = Path(tempfile.gettempdir()) / "fvlab-cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    work_tmp = Path(tempfile.mkdtemp(prefix="rattle10-", dir=str(cache_root)))
+
+    clean_env = os.environ.copy()
+    clean_env["CARGO_TERM_COLOR"] = "never"
+    if sys.platform == "win32" and Path("E:/cargo-target").is_dir():
+        clean_env.setdefault("CARGO_TARGET_DIR", "E:/cargo-target")
+    else:
+        clean_env.setdefault("CARGO_TARGET_DIR", str(cache_root / "cargo-target"))
+
+    ex_ok = True
+    a1_ok = True
+    a2_ok = True
+    b1_ok = True
+    b2_ok = True
+    c1_ok = True
+    c2_ok = True
+
+    try:
+        if only_set is None:
+            print("=== [1/4] Rust 参考示例与语法检查 (cargo test) ===", flush=True)
+            rc_ex = _stream_run(
+                [cargo, "test", "--lib", "example_0_smoke"],
+                cwd=lab_dir,
+                env=clean_env,
+            )
+            if rc_ex != 0:
+                ex_ok = False
+
+        # Compile a lightweight verification harness linking labs/10-rattle/src/lib.rs for A & C
+        rlib_out = work_tmp / "liblab10_rattle.rlib"
+        asm_out = work_tmp / "lab10_rattle.s"
+        arch = platform.machine().lower()
+        is_x86 = arch in ("x86_64", "amd64")
+
+        if want_a1 or want_a2 or want_c1 or want_c2:
+            rc_lib = subprocess.run(
+                [
+                    rustc,
+                    "--edition",
+                    "2024",
+                    "--crate-name",
+                    "lab10_rattle",
+                    "--crate-type=rlib",
+                    "-C",
+                    "opt-level=3",
+                    "-C",
+                    "debuginfo=0",
+                    "-o",
+                    str(rlib_out),
+                    str(lab_dir / "src" / "lib.rs"),
+                ],
+                env=clean_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        else:
+            rc_lib = None
+
+        if want_a1 or want_a2:
+            hdr_a = (
+                "\n=== [单题] 任务 A - Vec::at 契约消除边界检查与机器码反汇编对照 ==="
+                if only_set
+                else "\n=== [2/4] 任务 A - Vec::at 契约消除边界检查与机器码反汇编对照 ==="
+            )
+            print(hdr_a, flush=True)
+            task_a_path = lab_dir / "src" / "task_a.rs"
+            todo_a1 = has_active_todo(task_a_path, "FVLAB_TODO_A1")
+            todo_a2 = has_active_todo(task_a_path, "FVLAB_TODO_A2")
+
+            if rc_lib is not None and rc_lib.returncode != 0:
+                print(rc_lib.stderr, flush=True)
+                if want_a1:
+                    _emit("FAIL", "A1", "src/task_a.rs 编译未通过")
+                    a1_ok = False
+                if want_a2:
+                    _emit("FAIL", "A2", "src/task_a.rs 编译未通过")
+                    a2_ok = False
+            else:
+                asm_cmd = [
+                    rustc,
+                    "--edition",
+                    "2024",
+                    "--crate-type=lib",
+                    "-C",
+                    "opt-level=3",
+                    "-C",
+                    "debuginfo=0",
+                    "--emit=asm",
+                ]
+                if is_x86:
+                    asm_cmd.extend(["-C", "llvm-args=-x86-asm-syntax=intel"])
+                asm_cmd.extend(["-o", str(asm_out), str(lab_dir / "src" / "lib.rs")])
+                rc_asm = subprocess.run(
+                    asm_cmd,
+                    env=clean_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if rc_asm.returncode != 0 or not asm_out.is_file():
+                    print(rc_asm.stderr, flush=True)
+                    if want_a1:
+                        _emit("FAIL", "A1", "生成 O3 反汇编失败")
+                        a1_ok = False
+                    if want_a2:
+                        _emit("FAIL", "A2", "生成 O3 反汇编失败")
+                        a2_ok = False
+                else:
+                    harness_a_src = work_tmp / "verify_a.rs"
+                    harness_a_bin = work_tmp / ("verify_a.exe" if sys.platform == "win32" else "verify_a")
+                    harness_a_src.write_text(
+                        """extern crate lab10_rattle;
+use lab10_rattle::specs::{DisasmReport, checked_vec_at_u64, extract_symbol_asm};
+use lab10_rattle::task_a::{audit_fn_asm_eliminates_bounds_check, rattle_vec_at_u64};
+
+fn main() {
+    let asm_path = std::env::args().nth(1).expect("asm path");
+    let mode = std::env::args().nth(2).expect("mode");
+    let full_asm = std::fs::read_to_string(&asm_path).expect("read asm");
+    let chk_asm = extract_symbol_asm(&full_asm, "checked_vec_at_u64").expect("checked symbol");
+    let rat_asm = extract_symbol_asm(&full_asm, "rattle_vec_at_u64").expect("rattle symbol");
+
+    if mode == "print" {
+        println!("--- checked_vec_at_u64 (无编译期契约，保留运行时越界分支) ---\\n{chk_asm}");
+        println!("--- rattle_vec_at_u64 (调用点契约已证，O3 机器码输出) ---\\n{rat_asm}");
+        return;
+    }
+
+    if mode == "a1" {
+        let data = [17u64, 42, 99, 1024, u64::MAX - 3];
+        for i in 0..data.len() {
+            let got = unsafe { rattle_vec_at_u64(&data, i) };
+            assert_eq!(got, checked_vec_at_u64(&data, i), "index {i} functional mismatch");
+        }
+        let lower = rat_asm.to_ascii_lowercase();
+        assert!(!lower.contains("panic_bounds_check"), "still contains panic_bounds_check");
+        for line in rat_asm.lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('.') || t.starts_with('#') || t.starts_with(';') || t.ends_with(':') {
+                continue;
+            }
+            let mn = t.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+            assert!(
+                !matches!(mn.as_str(), "cmp" | "subs" | "jae" | "jbe" | "jb" | "ja" | "ud2" | "brk" | "b.hs" | "b.cs" | "cbz" | "cbnz"),
+                "unexpected bounds-check or trap instruction `{mn}` in `{t}`"
+            );
+        }
+    } else if mode == "a2" {
+        let rep_chk = audit_fn_asm_eliminates_bounds_check(&chk_asm);
+        assert_eq!(
+            rep_chk,
+            DisasmReport {
+                has_cmp: true,
+                has_cond_branch: true,
+                has_panic_call: true,
+                is_zero_check_leaf: false,
+            },
+            "checked_vec_at_u64 disasm audit mismatch: {rep_chk:?}"
+        );
+
+        let leaf_sample = "rattle_vec_at_u64:\\n\\tmov\\trax, qword ptr [rdi + 8*rdx]\\n\\tret\\n";
+        let rep_leaf = audit_fn_asm_eliminates_bounds_check(leaf_sample);
+        assert_eq!(
+            rep_leaf,
+            DisasmReport {
+                has_cmp: false,
+                has_cond_branch: false,
+                has_panic_call: false,
+                is_zero_check_leaf: true,
+            },
+            "zero-check leaf sample mismatch: {rep_leaf:?}"
+        );
+
+        let empty_sample = "empty_fn:\\n\\t.cfi_startproc\\n";
+        let rep_empty = audit_fn_asm_eliminates_bounds_check(empty_sample);
+        assert!(!rep_empty.is_zero_check_leaf, "function without `ret` cannot be zero_check_leaf");
+
+        let trap_sample = "trap_fn:\\n\\tud2\\n\\tret\\n";
+        let rep_trap = audit_fn_asm_eliminates_bounds_check(trap_sample);
+        assert!(rep_trap.has_panic_call && !rep_trap.is_zero_check_leaf, "ud2 trap must set has_panic_call");
+
+        let rep_actual = audit_fn_asm_eliminates_bounds_check(&rat_asm);
+        assert!(rep_actual.is_zero_check_leaf, "actual rattle_vec_at_u64 must pass is_zero_check_leaf");
+    }
+}
+""",
+                        encoding="utf-8",
+                    )
+                    rc_bh = subprocess.run(
+                        [
+                            rustc,
+                            "--edition",
+                            "2024",
+                            "--extern",
+                            f"lab10_rattle={rlib_out}",
+                            "-o",
+                            str(harness_a_bin),
+                            str(harness_a_src),
+                        ],
+                        env=clean_env,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    if rc_bh.returncode != 0:
+                        print(rc_bh.stderr, flush=True)
+                        if want_a1:
+                            _emit("FAIL", "A1", "链接验证桩失败（请检查 rattle_vec_at_u64 或 audit_fn_asm_eliminates_bounds_check 签名）")
+                            a1_ok = False
+                        if want_a2:
+                            _emit("FAIL", "A2", "链接验证桩失败")
+                            a2_ok = False
+                    else:
+                        pr = subprocess.run(
+                            [str(harness_a_bin), str(asm_out), "print"],
+                            env=clean_env,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                        )
+                        if pr.stdout.strip():
+                            print(pr.stdout.rstrip(), flush=True)
+
+                        if want_a1:
+                            stripped_a = _strip_code_comments(
+                                task_a_path.read_text(encoding="utf-8", errors="replace"), ".rs"
+                            )
+                            if todo_a1 and "slice[index]" in stripped_a:
+                                _emit("TODO", "A1", "请在 src/task_a.rs 中将 rattle_vec_at_u64 改写为契约前置保证下的零边界检查指针读取")
+                                a1_ok = False
+                            else:
+                                r1 = subprocess.run(
+                                    [str(harness_a_bin), str(asm_out), "a1"],
+                                    env=clean_env,
+                                    capture_output=True,
+                                    text=True,
+                                    encoding="utf-8",
+                                    errors="replace",
+                                )
+                                if r1.returncode == 0:
+                                    _emit("PASS", "A1", "rattle_vec_at_u64 反汇编验证通过：cmp / 条件跳转 / panic_bounds_check 已全部消除")
+                                else:
+                                    if r1.stderr.strip():
+                                        print(r1.stderr.rstrip(), flush=True)
+                                    _emit("FAIL", "A1", "rattle_vec_at_u64 机器码中仍残留边界检查指令或返回值不正确")
+                                    a1_ok = False
+
+                        if want_a2:
+                            if todo_a2:
+                                _emit("TODO", "A2", "请在 src/task_a.rs 中实现 audit_fn_asm_eliminates_bounds_check 反汇编审计逻辑")
+                                a2_ok = False
+                            elif not a1_ok:
+                                _emit("FAIL", "A2", "请先通过 A1 rattle_vec_at_u64 零边界检查代码生成")
+                                a2_ok = False
+                            else:
+                                r2 = subprocess.run(
+                                    [str(harness_a_bin), str(asm_out), "a2"],
+                                    env=clean_env,
+                                    capture_output=True,
+                                    text=True,
+                                    encoding="utf-8",
+                                    errors="replace",
+                                )
+                                if r2.returncode == 0:
+                                    _emit("PASS", "A2", "audit_fn_asm_eliminates_bounds_check 精确区分带边界检查分支与零检查叶函数")
+                                else:
+                                    if r2.stderr.strip():
+                                        print(r2.stderr.rstrip(), flush=True)
+                                    _emit("FAIL", "A2", "audit_fn_asm_eliminates_bounds_check 对反汇编样本或真实机器码判定不准确")
+                                    a2_ok = False
+
+        if want_b1 or want_b2:
+            hdr_b = (
+                "\n=== [单题] 任务 B - AnTT 笛卡尔立方核与 antt-core 双内核终审 ==="
+                if only_set
+                else "\n=== [3/4] 任务 B - AnTT 笛卡尔立方核与 antt-core 双内核终审 ==="
+            )
+            print(hdr_b, flush=True)
+            antt_dir = lab_dir / "antt" / "src"
+            task_b_antt = antt_dir / "TaskB.antt"
+            raw_tb = task_b_antt.read_text(encoding="utf-8", errors="replace")
+            todo_b1 = has_active_todo(task_b_antt, "?fvlab_todo_b1")
+            todo_b2 = has_active_todo(task_b_antt, "?fvlab_todo_b2")
+
+            if want_b1 and todo_b1:
+                _emit("TODO", "B1", "请在 antt/src/TaskB.antt 中把 ?fvlab_todo_b1 替换为笛卡尔区间函数外延性证明项")
+                b1_ok = False
+            if want_b2 and todo_b2:
+                _emit("TODO", "B2", "请在 antt/src/TaskB.antt 中把 ?fvlab_todo_b2 替换为内嵌汇编三段路径汇合证明项")
+                b2_ok = False
+
+            need_run_b1 = want_b1 and not todo_b1
+            need_run_b2 = want_b2 and not todo_b2
+            if need_run_b1 or need_run_b2:
+                specs_txt = (antt_dir / "Specs.antt").read_text(encoding="utf-8", errors="replace")
+                example_txt = (antt_dir / "Example.antt").read_text(encoding="utf-8", errors="replace")
+
+                # If running B1 while B2 still has ?fvlab_todo_b2 (or vice versa), replace only the unrequested hole
+                # with a dummy skipped declaration? Even simpler: verify via dedicated signature harness `VerifyB.antt`
+                # and only keep requested definitions if the other still has its starter hole.
+                staged_tb = raw_tb
+                if need_run_b1 and not need_run_b2 and todo_b2:
+                    staged_tb = staged_tb.split("pub verify_asm_linked_executable")[0]
+                elif need_run_b2 and not need_run_b1 and todo_b1:
+                    parts_tb = staged_tb.split("pub cubical_funext")
+                    if len(parts_tb) == 2 and "pub verify_asm_linked_executable" in parts_tb[1]:
+                        after_b1 = "pub verify_asm_linked_executable" + parts_tb[1].split(
+                            "pub verify_asm_linked_executable", 1
+                        )[1]
+                        staged_tb = parts_tb[0] + after_b1
+
+                verify_lines = [
+                    "from std.Path use ◌≡◌",
+                ]
+                if need_run_b2:
+                    verify_lines.append(
+                        "from lab10.Specs use Sem, MirVerified, AsmImplements, RefMatchesTwin, ExecutableMeetsSpec"
+                    )
+                show_flags: list[str] = []
+                if need_run_b1 and need_run_b2:
+                    verify_lines.append("from lab10.TaskB use cubical_funext, verify_asm_linked_executable")
+                elif need_run_b1:
+                    verify_lines.append("from lab10.TaskB use cubical_funext")
+                else:
+                    verify_lines.append("from lab10.TaskB use verify_asm_linked_executable")
+
+                if need_run_b1:
+                    verify_lines.extend(
+                        [
+                            "",
+                            "pub __fvlab_b1_sig : {A B : Type 0} (f g : A → B) → ((x : A) → f x ≡ g x) → f ≡ g",
+                            "__fvlab_b1_sig = cubical_funext",
+                        ]
+                    )
+                    show_flags.append("--show lab10.VerifyB.__fvlab_b1_sig")
+                if need_run_b2:
+                    verify_lines.extend(
+                        [
+                            "",
+                            "pub __fvlab_b2_sig : (spec ref_mir twin asm_elf : Sem) → AsmImplements asm_elf twin → RefMatchesTwin ref_mir twin → MirVerified ref_mir spec → ExecutableMeetsSpec asm_elf spec",
+                            "__fvlab_b2_sig = verify_asm_linked_executable",
+                        ]
+                    )
+                    show_flags.append("--show lab10.VerifyB.__fvlab_b2_sig")
+                verify_b_txt = "\n".join(verify_lines) + "\n"
+
+                bash_script = f"""set -e
+ANTT_BIN=$(command -v antt || true)
+ANTT_CORE_BIN=$(command -v antt-core || true)
+if [ -z "$ANTT_BIN" ] && [ -x /opt/kunik-formal/rattle/bin/antt ]; then
+  ANTT_BIN=/opt/kunik-formal/rattle/bin/antt
+  ANTT_CORE_BIN=/opt/kunik-formal/rattle/bin/antt-core
+fi
+if [ -z "$ANTT_BIN" ] || [ -z "$ANTT_CORE_BIN" ]; then
+  echo "MISSING_ANTT"
+  exit 127
+fi
+STD_DIR=""
+for cand in "$HOME/rattle-antt-std" "/mnt/e/rattle-zero-prior/rattle/antt/lib" "/opt/kunik-formal/rattle/lib"; do
+  if [ -f "$cand/antt-project.json" ]; then
+    STD_DIR="$cand"
+    break
+  fi
+done
+if [ -z "$STD_DIR" ]; then
+  echo "MISSING_ANTT_STD"
+  exit 126
+fi
+WORK="$HOME/.cache/fvlab/lab10-antt-$$"
+CACHE="$WORK/cache"
+mkdir -p "$WORK/proj/src" "$CACHE"
+trap 'rm -rf "$WORK"' EXIT
+if [ -d "$HOME/rattle-antt-cache" ]; then
+  cp -a "$HOME/rattle-antt-cache"/std.*.oantt "$HOME/rattle-antt-cache"/native.*.oantt "$CACHE"/ 2>/dev/null || true
+fi
+cat > "$WORK/proj/antt-project.json" << EOF_PROJ
+{{
+  "name": "lab10",
+  "src": "src",
+  "mounts": {{
+    "std": "$STD_DIR"
+  }},
+  "native-extensions": ["nat"]
+}}
+EOF_PROJ
+cat > "$WORK/proj/src/Lib.antt" << 'EOF_LIB'
+pub mod Specs
+pub mod Example
+pub mod TaskB
+pub mod VerifyB
+EOF_LIB
+cat > "$WORK/proj/src/Specs.antt" << 'EOF_SPECS'
+{specs_txt}
+EOF_SPECS
+cat > "$WORK/proj/src/Example.antt" << 'EOF_EX'
+{example_txt}
+EOF_EX
+cat > "$WORK/proj/src/TaskB.antt" << 'EOF_TB'
+{staged_tb}
+EOF_TB
+cat > "$WORK/proj/src/VerifyB.antt" << 'EOF_VB'
+{verify_b_txt}
+EOF_VB
+ANTT_CACHE_DIR="$CACHE" TERM=dumb "$ANTT_BIN" check -j 2 --memory-limit 512MiB --arena-nodes 16777216 "$WORK/proj/src"
+"$ANTT_CORE_BIN" --kernel both -j 2 --memory-limit 512MiB --arena-nodes 16777216 --allow-native-ext nat {' '.join(show_flags)} "$CACHE"
+# Mutation gate: confirm ill-typed refinement (dropping twin -> spec bridge) is rejected by AnTT!
+cat > "$WORK/proj/src/BadMut.antt" << 'EOF_MUT'
+from lab10.Specs use Sem, MirVerified, AsmImplements, RefMatchesTwin, ExecutableMeetsSpec
+pub bad_refinement :
+    (spec ref_mir twin asm_elf : Sem)
+    → AsmImplements asm_elf twin
+    → RefMatchesTwin ref_mir twin
+    → MirVerified ref_mir spec
+    → ExecutableMeetsSpec asm_elf spec
+bad_refinement spec ref_mir twin asm_elf h_asm _ _ x = h_asm x
+EOF_MUT
+echo "pub mod BadMut" >> "$WORK/proj/src/Lib.antt"
+if ANTT_CACHE_DIR="$CACHE" TERM=dumb "$ANTT_BIN" check -j 2 --memory-limit 512MiB --arena-nodes 16777216 "$WORK/proj/src" >/dev/null 2>&1; then
+  echo "MUTATION_ESCAPED"
+  exit 99
+fi
+"""
+                if sys.platform == "win32" and not shutil.which("antt"):
+                    wsl = shutil.which("wsl")
+                    distro = _detect_preferred_wsl_distro(wsl) if wsl else None
+                    if not wsl or not distro:
+                        for tag in [t for t in ("B1", "B2") if (t == "B1" and need_run_b1) or (t == "B2" and need_run_b2)]:
+                            _emit("FAIL", tag, "未检测到原生 `antt` 且未找到可用 WSL Ubuntu 发行版")
+                        b1_ok = b1_ok and not need_run_b1
+                        b2_ok = b2_ok and not need_run_b2
+                        res_b = None
+                    else:
+                        res_b = subprocess.run(
+                            [wsl, "-d", distro, "--", "bash", "-s"],
+                            input=bash_script.encode("utf-8"),
+                            capture_output=True,
+                        )
+                else:
+                    res_b = subprocess.run(
+                        ["bash", "-s"],
+                        input=bash_script.encode("utf-8"),
+                        capture_output=True,
+                    )
+
+                if res_b is not None:
+                    out_b = res_b.stdout.decode("utf-8", errors="replace")
+                    err_b = res_b.stderr.decode("utf-8", errors="replace")
+                    combined_b = (out_b + "\n" + err_b).strip()
+                    if combined_b:
+                        print(combined_b, flush=True)
+                    axioms_clean = "axioms: none" in out_b and "MUTATION_ESCAPED" not in out_b
+                    if res_b.returncode == 0 and axioms_clean:
+                        if need_run_b1:
+                            _emit("PASS", "B1", "cubical_funext 通过 AnTT 与 antt-core (new + proved 双核) 零公理验算")
+                        if need_run_b2:
+                            _emit("PASS", "B2", "verify_asm_linked_executable 三段路径汇合通过双核零公理终审及误接变异拒签检定")
+                    else:
+                        if need_run_b1:
+                            _emit("FAIL", "B1", "cubical_funext 未通过 AnTT / antt-core 双内核零公理类型检查")
+                            b1_ok = False
+                        if need_run_b2:
+                            _emit("FAIL", "B2", "verify_asm_linked_executable 未通过 AnTT / antt-core 双内核终审")
+                            b2_ok = False
+
+        if want_c1 or want_c2:
+            hdr_c = (
+                "\n=== [单题] 任务 C - Rattle 全栈 TCB 边界与威胁模型精确审计 ==="
+                if only_set
+                else "\n=== [4/4] 任务 C - Rattle 全栈 TCB 边界与威胁模型精确审计 ==="
+            )
+            print(hdr_c, flush=True)
+            task_c_path = lab_dir / "src" / "task_c.rs"
+            todo_c1 = has_active_todo(task_c_path, "FVLAB_TODO_C1")
+            todo_c2 = has_active_todo(task_c_path, "FVLAB_TODO_C2")
+
+            if rc_lib is not None and rc_lib.returncode != 0:
+                print(rc_lib.stderr, flush=True)
+                if want_c1:
+                    _emit("FAIL", "C1", "src/task_c.rs 编译未通过")
+                    c1_ok = False
+                if want_c2:
+                    _emit("FAIL", "C2", "src/task_c.rs 编译未通过")
+                    c2_ok = False
+            else:
+                harness_c_src = work_tmp / "verify_c.rs"
+                harness_c_bin = work_tmp / ("verify_c.exe" if sys.platform == "win32" else "verify_c")
+                harness_c_src.write_text(
+                    """extern crate lab10_rattle;
+use lab10_rattle::specs::{ExecutionScenario, RattleComponent, TrustRole, VerdictBoundary};
+use lab10_rattle::task_c::{classify_rattle_component, evaluate_verdict_boundary};
+
+fn main() {
+    let mode = std::env::args().nth(1).expect("mode");
+    if mode == "c1" {
+        let expected = [
+            (RattleComponent::SurfaceToMirFrontend, TrustRole::TrustedCoreTcb),
+            (RattleComponent::PoloniusBorrowChecker, TrustRole::CheckedByAnTT),
+            (RattleComponent::MirProofGenerator, TrustRole::CheckedByAnTT),
+            (RattleComponent::VerifiedO3BackendCodegen, TrustRole::CheckedByAnTT),
+            (RattleComponent::InlineAsmFnBody, TrustRole::CheckedByAnTT),
+            (RattleComponent::ForeignCFfiContract, TrustRole::ExternalAxiomDropsElfGuarantee),
+            (RattleComponent::AnTTKernelAndCache, TrustRole::TrustedCoreTcb),
+            (RattleComponent::X86AndLinux618Model, TrustRole::TrustedCoreTcb),
+        ];
+        for (comp, exp) in expected {
+            let got = classify_rattle_component(comp);
+            assert_eq!(got, exp, "TCB classification mismatch on {comp:?}: got {got:?}, expected {exp:?}");
+            println!("  [TCB Audit] {comp:?} => {got:?}");
+        }
+    } else if mode == "c2" {
+        let expected = [
+            (ExecutionScenario::PureSafeAndUnsafeRustNoForeign, VerdictBoundary::GuaranteedNoUbAndMeetsContract),
+            (ExecutionScenario::CallSiteStackOverflowAtRuntime, VerdictBoundary::AllowedResourceAbortInTheorem),
+            (ExecutionScenario::SelfWriteViaProcSelfMem, VerdictBoundary::ViolatesEnvironmentAssumption),
+            (ExecutionScenario::AttachedUprobeOrPtraceDebugger, VerdictBoundary::ViolatesEnvironmentAssumption),
+            (ExecutionScenario::TimingAndCacheSideChannelLeak, VerdictBoundary::OutOfScopeNoClaim),
+            (ExecutionScenario::InlineAvx512AsmFnOnSupportedCpu, VerdictBoundary::GuaranteedNoUbAndMeetsContract),
+        ];
+        for (sc, exp) in expected {
+            let got = evaluate_verdict_boundary(sc);
+            assert_eq!(got, exp, "Verdict boundary mismatch on {sc:?}: got {got:?}, expected {exp:?}");
+            println!("  [Verdict Audit] {sc:?} => {got:?}");
+        }
+    }
+}
+""",
+                    encoding="utf-8",
+                )
+                rc_ch = subprocess.run(
+                    [
+                        rustc,
+                        "--edition",
+                        "2024",
+                        "--extern",
+                        f"lab10_rattle={rlib_out}",
+                        "-o",
+                        str(harness_c_bin),
+                        str(harness_c_src),
+                    ],
+                    env=clean_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if rc_ch.returncode != 0:
+                    print(rc_ch.stderr, flush=True)
+                    if want_c1:
+                        _emit("FAIL", "C1", "链接 TCB 审计验证桩失败")
+                        c1_ok = False
+                    if want_c2:
+                        _emit("FAIL", "C2", "链接威胁模型验证桩失败")
+                        c2_ok = False
+                else:
+                    if want_c1:
+                        if todo_c1:
+                            _emit("TODO", "C1", "请在 src/task_c.rs 中完成 classify_rattle_component 对八大组件 TCB 的审计分类")
+                            c1_ok = False
+                        else:
+                            rc1 = subprocess.run(
+                                [str(harness_c_bin), "c1"],
+                                env=clean_env,
+                                capture_output=True,
+                                text=True,
+                                encoding="utf-8",
+                                errors="replace",
+                            )
+                            if rc1.stdout.strip():
+                                print(rc1.stdout.rstrip(), flush=True)
+                            if rc1.returncode == 0:
+                                _emit("PASS", "C1", "Rattle 八大组件可信计算基（TCB vs AnTT 核验 vs FFI 裸公理）全部归类精确")
+                            else:
+                                if rc1.stderr.strip():
+                                    print(rc1.stderr.rstrip(), flush=True)
+                                _emit("FAIL", "C1", "部分组件的 TCB 归属仍存在误判（请核对 snippets/rattle_exhibits.rt 展品 4）")
+                                c1_ok = False
+
+                    if want_c2:
+                        if todo_c2:
+                            _emit("TODO", "C2", "请在 src/task_c.rs 中完成 evaluate_verdict_boundary 对六类运行场景的保证边界裁决")
+                            c2_ok = False
+                        else:
+                            rc2 = subprocess.run(
+                                [str(harness_c_bin), "c2"],
+                                env=clean_env,
+                                capture_output=True,
+                                text=True,
+                                encoding="utf-8",
+                                errors="replace",
+                            )
+                            if rc2.stdout.strip():
+                                print(rc2.stdout.rstrip(), flush=True)
+                            if rc2.returncode == 0:
+                                _emit("PASS", "C2", "Rattle 主定理覆盖范围、栈溢出 SIGTRAP 放行、/proc/self/mem 假设与侧信道边界全部审计通过")
+                            else:
+                                if rc2.stderr.strip():
+                                    print(rc2.stderr.rstrip(), flush=True)
+                                _emit("FAIL", "C2", "部分运行场景的保证边界裁决不准确（请核对 THREAT_MODEL 摘要）")
+                                c2_ok = False
+    finally:
+        shutil.rmtree(work_tmp, ignore_errors=True)
+
+    passed_cnt = sum(1 for t in active_tags if tasks.get(t) == "passed")
+    print(f"\nSummary: {passed_cnt}/{len(active_tags)} passed", flush=True)
+    all_ok = (
+        ex_ok
+        and a1_ok
+        and a2_ok
+        and b1_ok
+        and b2_ok
+        and c1_ok
+        and c2_ok
+        and passed_cnt == len(active_tags)
+    )
+    return (0 if all_ok else 1), tasks
+
+
 CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "01-smt": _check_01_smt,
     "02-pbt": _check_02_pbt,
@@ -5193,6 +5994,7 @@ CHECKERS: dict[str, Callable[[set[str] | None], tuple[int, dict[str, str]]]] = {
     "07-mbt": _check_07_mbt,
     "08-verus": _check_08_verus,
     "09-lean": _check_09_lean,
+    "10-rattle": _check_10_rattle,
 }
 
 

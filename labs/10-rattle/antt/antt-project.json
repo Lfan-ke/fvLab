@@ -1,0 +1,8 @@
+{
+  "name": "lab10",
+  "src": "src",
+  "mounts": {
+    "std": "/home/heke/rattle-antt-std"
+  },
+  "native-extensions": ["nat"]
+}

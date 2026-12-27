@@ -1,0 +1,24 @@
+-- 只读公共规格（请勿修改本文件）：刻画 Rattle 中 MIR 验证、内嵌 `asm fn` 与可执行文件精化的路径契约。
+
+from std.Nat use ℕ
+from std.Path use ◌≡◌
+
+-- 抽象单参数计算语义（从输入自然数映射到可观测输出自然数）
+abbrev pub Sem : Type 0
+Sem = ℕ → ℕ
+
+-- 源码 / MIR 层契约已证：对任意输入 `x`，MIR 参考实现与高层功能规约 `spec` 拥有一条相等路径
+abbrev pub MirVerified : (mir spec : Sem) → Type 0
+MirVerified mir spec = (x : ℕ) → mir x ≡ spec x
+
+-- `asm fn` 机器指令序列已在 `x86-model` 子状态机上证出与 AnTT 孪生定义 `twin` 逐输入等价
+abbrev pub AsmImplements : (asm_elf twin : Sem) → Type 0
+AsmImplements asm_elf twin = (x : ℕ) → asm_elf x ≡ twin x
+
+-- `asm fn` 的 Rattle 高层参考函数体同样在 MIR 语义上证出与同一个 `twin` 逐输入等价
+abbrev pub RefMatchesTwin : (ref_mir twin : Sem) → Type 0
+RefMatchesTwin ref_mir twin = (x : ℕ) → ref_mir x ≡ twin x
+
+-- 最终链接了 `asm fn` 机器码的可执行文件在目标机上严格满足高层功能规约 `spec`
+abbrev pub ExecutableMeetsSpec : (elf spec : Sem) → Type 0
+ExecutableMeetsSpec elf spec = (x : ℕ) → elf x ≡ spec x

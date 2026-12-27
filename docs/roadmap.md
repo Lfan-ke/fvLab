@@ -15,7 +15,7 @@
 | [07-mbt](../labs/07-mbt/guide.md) | `MoonBit` `moon prove` | 契约、`.mbtp` 逻辑文件与 `.mlw` | 跑通 `Why3` 双前奏证明并对比擦除契约产物 | 理解证明擦除与中间验证层 |
 | [08-verus](../labs/08-verus/guide.md) | `Verus` | 无界二分查找、幽灵 `KernelRing` 与内嵌汇编契约桩 | 改弱循环不变量、漏写帧条件或错写汇编掩码均精准拦截 | Ghost 状态、帧条件与 `external_body` TCB |
 | [09-lean](../labs/09-lean/guide.md) | `Lean 4` | `Vec α n` 与带常量折叠的栈机编译器 | 零 `sorry` 类型检查通过；篡改优化或指令生成立即拒编 | 理解 Curry-Howard 与语义保持编译 |
-| `10-rattle` | `anthropics/rattle` | `Vec::at`、`MIR`、`AnTT`、O3 后端与 `zlib` | 反汇编验消除边界检查；审计 `asm fn` TCB | 端到端机器码验证与 TCB 界定 |
+| [10-rattle](../labs/10-rattle/guide.md) | `anthropics/rattle` | `Vec::at`、`MIR`、`AnTT`、O3 后端与 `zlib` | 反汇编验消除边界检查；审计 `asm fn` TCB | 端到端机器码验证与 TCB 界定 |
 
 ## 阶段说明
 
