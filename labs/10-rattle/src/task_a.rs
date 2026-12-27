@@ -18,8 +18,9 @@ use crate::specs::DisasmReport;
 /// Safety: 调用方必须保证 `index < slice.len()`。
 #[unsafe(no_mangle)]
 pub unsafe fn rattle_vec_at_u64(slice: &[u64], index: usize) -> u64 {
-    let _ = "FVLAB_TODO_A1";
-    slice[index]
+    // let _ = "FVLAB_TODO_A1";
+    // slice[index]
+    unsafe { *slice.as_ptr().add(index) }
 }
 
 /// A2：审计单个函数的真实反汇编代码块 `fn_asm`，判定其是否已彻底消除运行时边界检查分支。
@@ -32,11 +33,40 @@ pub unsafe fn rattle_vec_at_u64(slice: &[u64], index: usize) -> u64 {
 /// 3. `has_panic_call`：原始代码行包含 `"panic_bounds_check"`，或助记符为陷阱指令 `"ud2"` / `"brk"`；
 /// 4. `is_zero_check_leaf`：以上三项全为 `false`，且函数体内至少出现过一条返回指令（助记符 `"ret"`）。
 pub fn audit_fn_asm_eliminates_bounds_check(fn_asm: &str) -> DisasmReport {
-    let _ = (fn_asm, example_0_parse_mnemonic as fn(&str) -> Option<&str>, "FVLAB_TODO_A2");
+    // let _ = (fn_asm, example_0_parse_mnemonic as fn(&str) -> Option<&str>, "FVLAB_TODO_A2");
+    // DisasmReport {
+    //     has_cmp: false,
+    //     has_cond_branch: false,
+    //     has_panic_call: false,
+    //     is_zero_check_leaf: false,
+    // }
+    let mut has_cmp = false;
+    let mut has_cond_branch = false;
+    let mut has_panic_call = false;
+    let mut has_ret = false;
+
+    for line in fn_asm.lines() {
+        if line.contains("panic_bounds_check") {
+            has_panic_call = true;
+        }
+        let Some(mnemonic) = example_0_parse_mnemonic(line) else {
+            continue;
+        };
+        match mnemonic {
+            "cmp" | "subs" => has_cmp = true,
+            "jae" | "jbe" | "jb" | "ja" | "je" | "jne" | "jg" | "jl" | "jge" | "jle"
+            | "b.hs" | "b.cs" | "b.lo" | "cbz" | "cbnz" => has_cond_branch = true,
+            "ud2" | "brk" => has_panic_call = true,
+            "ret" => has_ret = true,
+            _ => {}
+        }
+    }
+
+    let is_zero_check_leaf = !has_cmp && !has_cond_branch && !has_panic_call && has_ret;
     DisasmReport {
-        has_cmp: false,
-        has_cond_branch: false,
-        has_panic_call: false,
-        is_zero_check_leaf: false,
+        has_cmp,
+        has_cond_branch,
+        has_panic_call,
+        is_zero_check_leaf,
     }
 }
