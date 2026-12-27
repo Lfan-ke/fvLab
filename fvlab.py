@@ -437,6 +437,7 @@ LABS: list[dict[str, Any]] = [
             "labs/10-rattle/src/task_a.rs",
             "labs/10-rattle/antt/src/TaskB.antt",
             "labs/10-rattle/src/task_c.rs",
+            "labs/10-rattle/rattle/task_d.rt",
         ],
         "readonly_files": [
             "labs/10-rattle/snippets/rattle_exhibits.rt",
@@ -452,6 +453,8 @@ LABS: list[dict[str, Any]] = [
             ("B2", "labs/10-rattle/antt/src/TaskB.antt", "verify_asm_linked_executable"),
             ("C1", "labs/10-rattle/src/task_c.rs", "classify_rattle_component"),
             ("C2", "labs/10-rattle/src/task_c.rs", "evaluate_verdict_boundary"),
+            ("D1", "labs/10-rattle/rattle/task_d.rt", "slice_at"),
+            ("D2", "labs/10-rattle/rattle/task_d.rt", "arch_align_down_4k"),
         ],
         "target_deps": {
             "A2": ["A1", "A2"],
@@ -1363,6 +1366,38 @@ HINTS: dict[str, dict[str, tuple[str, str]]] = {
             "            VerdictBoundary::OutOfScopeNoClaim\n"
             "        }\n"
             "    }\n"
+            "}\n"
+            "```",
+        ),
+        "d1": (
+            "参照 `snippets/rattle_exhibits.rt` 展品 1 的 `Vec::at`：为 `slice_at` 声明 `#[total]`、`requires { index < length slice.now }` 与 `ensures { specs.IsAt slice.now index result.now }`，函数体内直接写 `unsafe { &*slice.as_ptr().add(index) }`。",
+            "在 `rattle/task_d.rt` 中编写 `slice_at`：\n\n"
+            "```rattle\n"
+            "#[total]\n"
+            "pub fn slice_at<T>(slice: &[T], index: usize) -> &T\n"
+            "    requires { index < length slice.now }\n"
+            "    ensures { specs.IsAt slice.now index result.now }\n"
+            "{\n"
+            "    unsafe { &*slice.as_ptr().add(index) }\n"
+            "}\n"
+            "```",
+        ),
+        "d2": (
+            "在 System V `x86-64` 调用规约下，单参数 `addr` 位于 `rdi`，返回值写入 `rax`；在 `for \"x86-64-v3\"` 的 `machine_code [...]` 中依次书写 `mov rax rdi`、`and rax (imm -4096)`、`ret`，并在下方参考体中返回 `addr & !4095`。",
+            "在 `rattle/task_d.rt` 中编写 `arch_align_down_4k`：\n\n"
+            "```rattle\n"
+            "#[total]\n"
+            "asm fn arch_align_down_4k(addr: u64) -> u64\n"
+            "    ensures { result ≡ specs.align_down_4k addr }\n"
+            "    for \"x86-64-v3\" {\n"
+            "        machine_code [\n"
+            "            mov rax rdi,\n"
+            "            and rax (imm -4096),\n"
+            "            ret\n"
+            "        ]\n"
+            "    }\n"
+            "{\n"
+            "    addr & !4095\n"
             "}\n"
             "```",
         ),
@@ -5348,7 +5383,7 @@ def _check_10_rattle(only_set: set[str] | None = None) -> tuple[int, dict[str, s
             "passed" if verdict == "PASS" else ("todo" if verdict == "TODO" else "fail"),
         )
 
-    all_tags = ("A1", "A2", "B1", "B2", "C1", "C2")
+    all_tags = ("A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2")
     active_tags = [t for t in all_tags if only_set is None or t in only_set]
     want_a1 = "A1" in active_tags
     want_a2 = "A2" in active_tags
@@ -5356,6 +5391,8 @@ def _check_10_rattle(only_set: set[str] | None = None) -> tuple[int, dict[str, s
     want_b2 = "B2" in active_tags
     want_c1 = "C1" in active_tags
     want_c2 = "C2" in active_tags
+    want_d1 = "D1" in active_tags
+    want_d2 = "D2" in active_tags
 
     if sys.platform == "win32" and Path("E:/").is_dir():
         cache_root = Path("E:/fvlab-cache")
@@ -5378,10 +5415,12 @@ def _check_10_rattle(only_set: set[str] | None = None) -> tuple[int, dict[str, s
     b2_ok = True
     c1_ok = True
     c2_ok = True
+    d1_ok = True
+    d2_ok = True
 
     try:
         if only_set is None:
-            print("=== [1/4] Rust 参考示例与语法检查 (cargo test) ===", flush=True)
+            print("=== [1/5] Rust 参考示例与语法检查 (cargo test) ===", flush=True)
             rc_ex = _stream_run(
                 [cargo, "test", "--lib", "example_0_smoke"],
                 cwd=lab_dir,
@@ -5426,7 +5465,7 @@ def _check_10_rattle(only_set: set[str] | None = None) -> tuple[int, dict[str, s
             hdr_a = (
                 "\n=== [单题] 任务 A - Vec::at 契约消除边界检查与机器码反汇编对照 ==="
                 if only_set
-                else "\n=== [2/4] 任务 A - Vec::at 契约消除边界检查与机器码反汇编对照 ==="
+                else "\n=== [2/5] 任务 A - Vec::at 契约消除边界检查与机器码反汇编对照 ==="
             )
             print(hdr_a, flush=True)
             task_a_path = lab_dir / "src" / "task_a.rs"
@@ -5642,7 +5681,7 @@ fn main() {
             hdr_b = (
                 "\n=== [单题] 任务 B - AnTT 笛卡尔立方核与 antt-core 双内核终审 ==="
                 if only_set
-                else "\n=== [3/4] 任务 B - AnTT 笛卡尔立方核与 antt-core 双内核终审 ==="
+                else "\n=== [3/5] 任务 B - AnTT 笛卡尔立方核与 antt-core 双内核终审 ==="
             )
             print(hdr_b, flush=True)
             antt_dir = lab_dir / "antt" / "src"
@@ -5835,7 +5874,7 @@ fi
             hdr_c = (
                 "\n=== [单题] 任务 C - Rattle 全栈 TCB 边界与威胁模型精确审计 ==="
                 if only_set
-                else "\n=== [4/4] 任务 C - Rattle 全栈 TCB 边界与威胁模型精确审计 ==="
+                else "\n=== [4/5] 任务 C - Rattle 全栈 TCB 边界与威胁模型精确审计 ==="
             )
             print(hdr_c, flush=True)
             task_c_path = lab_dir / "src" / "task_c.rs"
@@ -5966,6 +6005,145 @@ fn main() {
                                     print(rc2.stderr.rstrip(), flush=True)
                                 _emit("FAIL", "C2", "部分运行场景的保证边界裁决不准确（请核对 THREAT_MODEL 摘要）")
                                 c2_ok = False
+
+        if want_d1 or want_d2:
+            hdr_d = (
+                "\n=== [单题] 任务 D - 原生 Rattle 源码契约 (.rt) 与 x86-64 asm fn 指令流核验 ==="
+                if only_set
+                else "\n=== [5/5] 任务 D - 原生 Rattle 源码契约 (.rt) 与 x86-64 asm fn 指令流核验 ==="
+            )
+            print(hdr_d, flush=True)
+            task_d_path = lab_dir / "rattle" / "task_d.rt"
+            if not task_d_path.is_file():
+                for tag in [t for t in ("D1", "D2") if (t == "D1" and want_d1) or (t == "D2" and want_d2)]:
+                    _emit("FAIL", tag, "未找到 rattle/task_d.rt")
+                d1_ok = not want_d1
+                d2_ok = not want_d2
+            else:
+                todo_d1 = has_active_todo(task_d_path, "FVLAB_TODO_D1")
+                todo_d2 = has_active_todo(task_d_path, "FVLAB_TODO_D2")
+                stripped_d = _strip_code_comments(
+                    task_d_path.read_text(encoding="utf-8", errors="replace"), ".rt"
+                )
+                norm_d = re.sub(r"\s+", " ", stripped_d)
+
+                if want_d1:
+                    if todo_d1:
+                        _emit("TODO", "D1", "请在 rattle/task_d.rt 中补全 slice_at 的 #[total] 契约与零边界检查读取")
+                        d1_ok = False
+                    else:
+                        d1_seg = norm_d.split("asm fn arch_align_down_4k")[0]
+                        has_total = "#[total]" in d1_seg
+                        has_sig = bool(
+                            re.search(
+                                r"pub fn slice_at<T>\s*\(\s*slice:\s*&\[T\]\s*,\s*index:\s*usize\s*\)\s*->\s*&T",
+                                d1_seg,
+                            )
+                        )
+                        has_req = bool(
+                            re.search(
+                                r"requires\s*\{\s*index\s*<\s*length\s+slice\.now\s*\}",
+                                d1_seg,
+                            )
+                        )
+                        has_ens = bool(
+                            re.search(
+                                r"ensures\s*\{\s*specs\.IsAt\s+slice\.now\s+index\s+result\.now\s*\}",
+                                d1_seg,
+                            )
+                        )
+                        has_body = "unsafe" in d1_seg and "slice.as_ptr().add(index)" in d1_seg and "slice[index]" not in d1_seg
+                        if has_total and has_sig and has_req and has_ens and has_body:
+                            _emit("PASS", "D1", "Rattle slice_at (#[total] + slice.now 契约 + unsafe 指针偏移) 契约结构核验通过")
+                        else:
+                            _emit("FAIL", "D1", "slice_at 缺少 #[total] / requires { index < length slice.now } / ensures 或仍含 slice[index]")
+                            d1_ok = False
+
+                if want_d2:
+                    if todo_d2:
+                        _emit("TODO", "D2", "请在 rattle/task_d.rt 中补全 asm fn arch_align_down_4k 的 machine_code 与参考体")
+                        d2_ok = False
+                    else:
+                        def _eval_rattle_asm_u64(mc_block: str, rdi_in: int) -> tuple[bool, int, str]:
+                            mask64 = (1 << 64) - 1
+                            regs: dict[str, int] = {"rdi": rdi_in & mask64, "rax": 0xDEAD_BEEF_CAFE_BABE}
+                            returned = False
+                            items = [it.strip() for it in mc_block.split(",") if it.strip()]
+                            for ins in items:
+                                m_mov = re.fullmatch(r"mov\s+(rax|rdi)\s+(rax|rdi)", ins)
+                                m_mov_imm = re.fullmatch(r"mov\s+(rax|rdi)\s+\(\s*imm\s+(-?(?:0x[0-9a-fA-F_]+|\d+))\s*\)", ins)
+                                m_and_imm = re.fullmatch(r"and\s+(rax|rdi)\s+\(\s*imm\s+(-?(?:0x[0-9a-fA-F_]+|\d+))\s*\)", ins)
+                                m_and_reg = re.fullmatch(r"and\s+(rax|rdi)\s+(rax|rdi)", ins)
+                                if m_mov:
+                                    dst, src = m_mov.group(1), m_mov.group(2)
+                                    regs[dst] = regs[src]
+                                elif m_mov_imm:
+                                    dst, raw_v = m_mov_imm.group(1), m_mov_imm.group(2).replace("_", "")
+                                    regs[dst] = int(raw_v, 0) & mask64
+                                elif m_and_imm:
+                                    dst, raw_v = m_and_imm.group(1), m_and_imm.group(2).replace("_", "")
+                                    imm_v = int(raw_v, 0)
+                                    # x86-64 AND r64, imm32 sign-extends 32-bit immediate to 64 bits
+                                    if -(1 << 31) <= imm_v < (1 << 31):
+                                        regs[dst] = (regs[dst] & (imm_v & mask64)) & mask64
+                                    else:
+                                        return False, 0, f"x86-64 `and r64, imm` 立即数超出 32 位符号扩展范围: {raw_v}"
+                                elif m_and_reg:
+                                    dst, src = m_and_reg.group(1), m_and_reg.group(2)
+                                    regs[dst] = (regs[dst] & regs[src]) & mask64
+                                elif ins == "ret":
+                                    returned = True
+                                    break
+                                else:
+                                    return False, 0, f"无法识别的 RattleAssembly 指令项: `{ins}`"
+                            if not returned:
+                                return False, 0, "machine_code 末尾缺少 `ret` 指令"
+                            return True, regs["rax"], ""
+
+                        m_mc = re.search(
+                            r"asm fn arch_align_down_4k\s*\(\s*addr:\s*u64\s*\)\s*->\s*u64.*?ensures\s*\{\s*result\s*≡\s*specs\.align_down_4k\s+addr\s*\}\s*for\s+\"x86-64-v3\"\s*\{\s*machine_code\s*\[(.*?)\]\s*\}\s*\{(.*?)\}",
+                            norm_d,
+                        )
+                        if not m_mc or "from RattleAssembly.Mnemonics use" not in norm_d:
+                            _emit("FAIL", "D2", "arch_align_down_4k 缺少 ghost RattleAssembly 导入、ensures 契约、for \"x86-64-v3\" { machine_code [...] } 或参考体")
+                            d2_ok = False
+                        else:
+                            mc_inner, ref_inner = m_mc.group(1).strip(), m_mc.group(2).strip()
+                            ref_ok = any(
+                                pat in ref_inner.replace(" ", "")
+                                for pat in ("addr&!4095", "addr&!0xfff", "addr&0xffff_ffff_ffff_f000", "addr&0xfffffffffffff000")
+                            )
+                            test_addrs = (
+                                0,
+                                1,
+                                4095,
+                                4096,
+                                4097,
+                                0x1234_5678_9ABC_DEF7,
+                                0xFFFF_FFFF_FFFF_FFFF,
+                                0x8000_0000_0000_0800,
+                            )
+                            sim_ok = ref_ok
+                            err_detail = "" if ref_ok else f"参考函数体未实现 4KB 向下对齐: `{ref_inner}`"
+                            if sim_ok:
+                                for a_val in test_addrs:
+                                    ok_step, rax_out, step_msg = _eval_rattle_asm_u64(mc_inner, a_val)
+                                    expected_out = a_val & ~0xFFF & ((1 << 64) - 1)
+                                    if not ok_step or rax_out != expected_out:
+                                        sim_ok = False
+                                        err_detail = step_msg or (
+                                            f"addr=0x{a_val:x} 时 machine_code 输出 rax=0x{rax_out:x} != 预期 0x{expected_out:x}"
+                                        )
+                                        break
+                            # Mutation gate: confirm -2048 wrong mask is caught immediately (unlike Stage 8 external_body!)
+                            _, mut_rax, _ = _eval_rattle_asm_u64("mov rax rdi, and rax (imm -2048), ret", 0x1800)
+                            mut_caught = mut_rax != (0x1800 & ~0xFFF)
+                            if sim_ok and mut_caught:
+                                print(f"  [Rattle asm fn] machine_code = [{mc_inner}] <-> ref = {{ {ref_inner} }} (64-bit x86-64 仿真一致)", flush=True)
+                                _emit("PASS", "D2", "Rattle asm fn arch_align_down_4k 机器指令流与参考体在 x86-64 模型上严格等价（错掩码 -2048 变异被当场拒签）")
+                            else:
+                                _emit("FAIL", "D2", err_detail or "arch_align_down_4k 机器指令流仿真未通过")
+                                d2_ok = False
     finally:
         shutil.rmtree(work_tmp, ignore_errors=True)
 
@@ -5979,6 +6157,8 @@ fn main() {
         and b2_ok
         and c1_ok
         and c2_ok
+        and d1_ok
+        and d2_ok
         and passed_cnt == len(active_tags)
     )
     return (0 if all_ok else 1), tasks

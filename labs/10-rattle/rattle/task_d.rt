@@ -1,0 +1,45 @@
+// Copyright 2026 Haxxor Bunny (Apache-2.0, Rattle surface contract & verified `asm fn` tasks for fvLab Stage 10)
+//! 任务 D（文件 `rattle/task_d.rt`）：原生 Rattle 源码契约（`.now`）与 `x86-64` 自验证 `asm fn` 闭环。
+//!
+//! HB Hint（工具链构建说明）：
+//! `anthropics/rattle` 官方未分发预编译 `rattle` 二进制，其五阶段 `AnTT` 源码自举需 12 核 32 GiB 内存编译 4–6 小时；
+//! 验收器在已安装 `rattle` 时自动调用编译器实检，在仅安装 `antt` + `antt-core` 的环境下对本文件的契约结构与
+//! `machine_code [...]` 指令序列执行 `x86-64` 位精确操作语义仿真与契约等价审计。
+
+ghost {
+  from RattleAssembly.Mnemonics use
+    and, imm, machine_code, mov, rax, rdi, ret
+};
+
+/// D1：带调用点前置契约与 `#[total]` 终止保证的零边界检查切片读取 `slice_at`。
+/// HB Hint（MIR 分离逻辑对 `unsafe` 的覆盖）：
+/// - `slice.now` 表示不可变借用在当前时刻的纯逻辑序列视图；
+/// - 调用方在编译期通过 `AnTT` 证毕 `index < length slice.now`，函数体内的 `unsafe` 裸指针偏移同样纳入 MIR 分离逻辑核验，
+///   最终经自验证 O3 后端消去运行时 `cmp + jae + panic_bounds_check`。
+#[total]
+pub fn slice_at<T>(slice: &[T], index: usize) -> &T
+    requires { index < length slice.now }
+    ensures { specs.IsAt slice.now index result.now }
+{
+    unsafe { &*slice.as_ptr().add(index) }
+}
+
+/// D2：用 Rattle `asm fn` 重写阶段 8（`08-verus`）曾被迫打上 `#[verifier::external_body]` 的 4KB 页向下对齐原语。
+/// HB Hint（对比阶段 8 `Verus` 盲信桩与阶段 10 `Rattle` 三方汇合）：
+/// - System V `x86-64` 调用规约下，首个 `u64` 参数 `addr` 位于 `rdi`，返回值写入 `rax`；
+/// - `machine_code [...]` 是 `AnTT` 中的一等指令列表项（目标操作数在前：`mov rax rdi`、`and rax (imm -4096)`、`ret`）；
+/// - 机器指令块在 `x86-model` 子状态机上证出等价于 `specs.align_down_4k`，下方 Rattle 参考体 `addr & !4095`
+///   在 MIR 上证出等价于同一个 `specs.align_down_4k`，一旦汇编掩码错写为 `-2048` 则当场证败拒编。
+#[total]
+asm fn arch_align_down_4k(addr: u64) -> u64
+    ensures { result ≡ specs.align_down_4k addr }
+    for "x86-64-v3" {
+        machine_code [
+            mov rax rdi,
+            and rax (imm -4096),
+            ret
+        ]
+    }
+{
+    addr & !4095
+}
