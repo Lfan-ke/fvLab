@@ -18,6 +18,13 @@ where {
 } {
   // BUG: 无界数学整数模型下证明假绿，32 位机器整数前奏与真实运行时均发生有符号加法溢出！
   lo + (hi - lo) / 2 // (lo + hi) / 2
+
+  // ===== HB 01 BEGIN =====
+  // HB Hint（Hacker's Delight §2-5 半和进位法——若把前置条件放宽到允许有符号负数 `lo < 0 < hi`，连 `hi - lo` 也会正溢出，
+  // 而先各自折半再补双奇数进位的写法在整个 `[-2^31, 2^31 - 1]` 全有符号域内永远零溢出）：
+  // let carry = if lo % 2 == 1 && hi % 2 == 1 { 1 } else { 0 }
+  // lo / 2 + hi / 2 + carry
+  // ===== HB 01 END =====
 }
 
 /// C2: 修复在默认数学整数证明下“全绿通过”、但在 32 位机器整数下因加法回绕导致越界放行的区间检查函数。
@@ -37,4 +44,14 @@ where {
 } {
   // BUG: 无界数学整数模型下证明假绿，32 位机器整数下 offset + length 溢出为负数导致边界绕过！
   offset <= limit - length // offset + length <= limit
+
+  // ===== HB 01 BEGIN =====
+  // HB Hint（衔接下一阶 Rust/Verus 无符号 `usize` 的先判后减标准式——有符号非负 `Int` 直接算 `limit - length` 不会下溢，
+  // 但换成无符号 `UInt` / `usize` 时一旦 `length > limit` 就会无符号下溢，必须先以 `length > limit` 短路拦截）：
+  // if length > limit {
+  //   false
+  // } else {
+  //   offset <= limit - length
+  // }
+  // ===== HB 01 END =====
 }

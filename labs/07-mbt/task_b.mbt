@@ -27,6 +27,20 @@ where {
     proof_invariant: acc == tri_pages(i),
     proof_reasoning: "track i in [0, n] and acc == tri_pages(i)",
   }
+
+  // ===== HB 01 BEGIN =====
+  // HB Hint（消去整除算子的纯多项式不变量 `2 * acc == i * (i + 1)`——在复杂 SMT 证明中把除法移项成乘法可显著降低 Z3 非线性求解开销；
+  // 另注：当前 moonc-prove 仅对严格递增的 `i < bound` 自动合成 `variant { bound - i }`，写倒数循环 `rem > 0` 或 `step <= n` 无法触发自动终止度量）：
+  // for i = 0, acc = 0; i < n; i = i + 1, acc = acc + i + 1 {
+  //   ()
+  // } nobreak {
+  //   acc
+  // } where {
+  //   proof_invariant: 0 <= i && i <= n,
+  //   proof_invariant: 2 * acc == i * (i + 1),
+  //   proof_reasoning: "division-free polynomial invariant 2 * acc == i * (i + 1)",
+  // }
+  // ===== HB 01 END =====
 }
 
 /// B2: 补全数组前缀零槽位统计循环的 proof_invariant，同时证通数组访问不越界与返回值范围契约。
@@ -52,4 +66,18 @@ where {
     proof_invariant: 0 <= zeros && zeros <= i,
     proof_reasoning: "bound i within [0, limit] and zeros within [0, i]",
   }
+
+  // ===== HB 01 BEGIN =====
+  // HB Hint（MoonBit 函数式 `for` 循环体内显式 `continue` 状态传递写法——当步进分支较长时比塞在循环头部更清晰，WhyML 降级生成的 VC 完全一致）：
+  // for i = 0, zeros = 0; i < limit; {
+  //   let hit = if buf[i] == 0 { 1 } else { 0 }
+  //   continue i + 1, zeros + hit
+  // } nobreak {
+  //   zeros
+  // } where {
+  //   proof_invariant: 0 <= i && i <= limit,
+  //   proof_invariant: 0 <= zeros && zeros <= i,
+  //   proof_reasoning: "explicit continue step preserves bounds",
+  // }
+  // ===== HB 01 END =====
 }

@@ -37,4 +37,18 @@ where {
     idx - rem
   }
   buf[phys]
+
+  // ===== HB 01 BEGIN =====
+  // HB Hint（取模写法 `(head + idx) % cap`——在默认数学整数前奏下可直接证通，但注意 32 位机器字下若 `cap` 接近 `2^31` 会先触发 `head + idx` 溢出）：
+  // let _ = (cap, len)
+  // buf[(head + idx) % buf.length()]
+  // ===== HB 01 END =====
+
+  // ===== HB 02 BEGIN =====
+  // HB Hint（硬件环形描述符常用的闭区间尾距写法 `tail_gap = cap - 1 - head`——同样全程减法移项，32 位机器字下零溢出）：
+  // let _ = len
+  // let tail_gap = cap - 1 - head
+  // let phys = if idx <= tail_gap { head + idx } else { idx - tail_gap - 1 }
+  // buf[phys]
+  // ===== HB 02 END =====
 }
